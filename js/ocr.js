@@ -126,20 +126,62 @@ async function worker(onProgress) {
   return workerP;
 }
 
-/** Free the space used by the on-device engine: cached engine files + Tesseract's model store. */
+/** Free the space used by the on-device engines: cached engine/model files + Tesseract's model store. */
 export async function clearLocalEngine() {
   if (workerP) { try { (await workerP).terminate(); } catch {} workerP = null; }
+  if (paddle) { paddle.terminate(); paddle = null; }
   if (window.caches) {
     for (const name of await caches.keys()) {
       const c = await caches.open(name);
-      for (const req of await c.keys()) if (/tesseract|projectnaptha/.test(req.url)) await c.delete(req);
+      for (const req of await c.keys()) if (/tesseract|projectnaptha|onnxruntime|ppocr/.test(req.url)) await c.delete(req);
     }
   }
   // tesseract.js keeps downloaded models in IndexedDB via idb-keyval's default database
   await new Promise(r => { const q = indexedDB.deleteDatabase("keyval-store"); q.onsuccess = q.onerror = q.onblocked = () => r(); });
 }
 
-/** canvases: [front, back?]. */
+/* ---------------- PaddleOCR (primary free engine) ---------------- */
+let paddle = null, seq = 0;
+const pending = new Map();
+function paddleWorker() {
+  if (paddle) return paddle;
+  paddle = new Worker(new URL("./paddle-worker.js?v=1", import.meta.url), { type: "module" });
+  paddle.onmessage = e => { const p = pending.get(e.data.id); if (p) p(e.data); };
+  paddle.onerror = e => { for (const p of pending.values()) p({ type: "error", message: e.message || "辨識引擎無法啟動" }); };
+  return paddle;
+}
+function paddleRun(canvas, onMsg) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    const g = canvas.getContext("2d", { willReadFrequently: true });
+    const img = g.getImageData(0, 0, canvas.width, canvas.height);
+    pending.set(id, m => {
+      if (m.type === "result") { pending.delete(id); resolve(m); }
+      else if (m.type === "error") { pending.delete(id); reject(new Error(m.message)); }
+      else onMsg(m);
+    });
+    paddleWorker().postMessage({ id, type: "recognize", width: img.width, height: img.height, data: img.data }, [img.data.buffer]);
+  });
+}
+
+/** PaddleOCR PP-OCRv5 on the phone. canvases: [front, back?]. */
+export async function paddleExtract(canvases, onStatus = () => {}, onProgress = () => {}) {
+  const lines = [];
+  for (const c of canvases) {
+    const r = await Promise.race([paddleRun(c, m => {
+      if (m.stage === "download") {
+        onStatus(`下載中文辨識模型（只有第一次）${Math.round(m.loaded / m.total * 100)}%`); onProgress(m.loaded / m.total);
+      } else if (m.stage === "init") onStatus("啟動辨識引擎…");
+      else if (m.stage === "detect") onStatus("找出名片上的文字…");
+      else if (m.stage === "rec") { onStatus(`辨識文字中 ${m.loaded + 1}/${m.total}`); onProgress((m.loaded + 1) / m.total); }
+    }), timeout(300000, "辨識逾時")]);
+    lines.push(...r.lines);
+  }
+  const clean = lines.map(l => ({ text: l.text.normalize("NFKC").trim(), h: l.h })).filter(l => l.text);
+  return { fields: parseCard(clean.map(l => l.text).join("\n"), clean.map(l => l.h)), lines: clean.map(l => l.text) };
+}
+
+/** canvases: [front, back?]. Tesseract — used only if PaddleOCR cannot run on this phone. */
 export async function localExtract(canvases, onStatus = () => {}, onProgress = () => {}) {
   const names = { "loading tesseract core": "載入辨識引擎", "loading language traineddata": "下載中文辨識模型（首次約 10 MB）", "initializing api": "初始化", "recognizing text": "辨識文字中" };
   const w = await worker(m => {
@@ -169,9 +211,37 @@ export const CO_WORDS = /(股份有限公司|有限公司|公司|企業|集團|�
 const TITLE_WORDS = /(董事長|總經理|副總|執行長|營運長|技術長|財務長|總監|協理|經理|副理|襄理|主任|課長|組長|處長|部長|專員|助理|秘書|顧問|工程師|設計師|業務|代表|負責人|創辦人|合夥人|律師|會計師|醫師|教授|講師|老師|店長|主管|Manager|Director|President|CEO|CTO|CFO|COO|Founder|Engineer|Designer|Consultant|Sales|Officer|Head|Lead|Partner|Specialist|Assistant|Representative)/i;
 const ADDR = /(\d{3,6}\s*)?(台|臺|新北|桃園|台中|臺中|台南|臺南|高雄|基隆|新竹|苗栗|彰化|南投|雲林|嘉義|屏東|宜蘭|花蓮|台東|臺東|澎湖|金門|連江)?.{0,6}(市|縣).{0,30}(路|街|大道|段|巷|弄|號)/;
 
-export function parseCard(text) {
+const DEPT_WORDS = /(部|處|中心|室|課|組|事業群|事業部)$/;
+const TITLE_ONLY = /^(董事長|總經理|副總經理|經理|協理|主任)$/;
+const NOT_NAME = /(市|縣|區|鄉|鎮|路|街|段|巷|號|樓|電話|手機|傳真|地址|統一|編號|信箱|網址|有限|公司)/;
+function isPersonName(t) {
+  return /^[一-鿿]{2,4}$/.test(t) && !CO_WORDS.test(t) && !TITLE_WORDS.test(t) && !DEPT_WORDS.test(t) && !NOT_NAME.test(t);
+}
+
+// The model sometimes returns a variant form for a surname: 薑→姜 (薑 is never a surname), 於→于
+// (于 is far more common as a surname in Taiwan).
+const fixSurname = n => n.replace(/^范薑/, "范姜").replace(/^薑/, "姜").replace(/^於/, "于");
+
+// l / 1 / I look alike in small print. In an email, a digit next to digits and a letter next to
+// letters is overwhelmingly more likely; fix well-known domains too.
+function fixEmail(e) {
+  let [local, domain = ""] = e.split("@");
+  // Decide each run of look-alikes together, by the character after the run:
+  // "1in73"→"lin73", "changl0"→"chang10". A run at the end keeps digits if it has any ("lily11", "hsul1"→"hsu11").
+  const local2 = local.replace(/[l1I|]+/g, (run, at) => {
+    const next = local[at + run.length];
+    if (next === undefined || !/[a-z0-9]/i.test(next)) return /1/.test(run) ? "1".repeat(run.length) : run.replace(/[I|]/g, "l");
+    return (/\d/.test(next) ? "1" : "l").repeat(run.length);
+  });
+  domain = domain.toLowerCase().replace(/gmai[1I|]/, "gmail").replace(/hotmai[1I|]/, "hotmail").replace(/yah[0o]{2}/, "yahoo")
+    .replace(/\.c[0o]m/, ".com").replace(/\.c[0o]\./, ".co.").replace(/\.tvv$/, ".tw");
+  return local2 + "@" + domain;
+}
+
+/** text: recognised lines joined by "\n"; heights (optional): text height per line. */
+export function parseCard(text, heights) {
   const out = {}; const lines = text.split("\n"); const used = new Set();
-  const email = text.match(RE_EMAIL); if (email) out.email = email[0];
+  const email = text.match(RE_EMAIL); if (email) out.email = fixEmail(email[0]);
   const url = text.replace(RE_EMAIL, "").match(RE_URL); if (url) out.website = url[1].replace(/[.)]+$/, "");
   lines.forEach((l, i) => {
     if (RE_EMAIL.test(l) || /www\.|https?:/i.test(l)) used.add(i);
@@ -184,6 +254,7 @@ export function parseCard(text) {
       const before = l.slice(0, l.indexOf(n)).toLowerCase().slice(-8);
       const isFax = /fax|傳真|f[:：]/.test(before);
       const isMobile = /^(\+?886\s*-?\s*9|09)/.test(n.replace(/[()\s]/g, "")) || /mobile|cell|手機|行動|m[:：]/.test(before);
+      n = n.replace(/\s*#\s*/, " #");   // "02-2345-6789#123" → "02-2345-6789 #123"
       if (isFax) out.fax ||= n; else if (isMobile) out.mobile ||= n; else out.phone ||= n;
       used.add(i);
     }
@@ -192,13 +263,44 @@ export function parseCard(text) {
     }
   });
   const rest = lines.map((l, i) => ({ l: l.replace(/^[^\w一-鿿]+|[^\w一-鿿.)]+$/g, ""), i })).filter(x => !used.has(x.i) && x.l);
-  const co = rest.find(x => CO_WORDS.test(x.l));
+  const co = rest.find(x => CO_WORDS.test(x.l) && !TITLE_ONLY.test(x.l));
   if (co) { out.company = co.l; used.add(co.i); }
+  // "業務部 資深經理" → department + title
+  const setRole = s => {
+    const toks = s.split(/\s+/).filter(Boolean);
+    // "研發中心專案經理" printed (or read) without a space
+    if (toks.length === 1) {
+      const m = toks[0].match(/^([一-鿿]{1,6}?(?:部|處|中心|室|課|組))([一-鿿]{2,})$/);
+      if (m && TITLE_WORDS.test(m[2])) toks.splice(0, 1, m[1], m[2]);
+    }
+    const di = toks.findIndex(t => DEPT_WORDS.test(t) && !/經理|主任|專員/.test(t));
+    if (di >= 0 && toks.length > 1) { out.department = toks[di]; toks.splice(di, 1); }
+    out.title = toks.join(" ");
+  };
+  // When text heights are known (on-device PaddleOCR), the name is the tallest short Chinese text.
+  if (heights) {
+    const order = rest.filter(x => !used.has(x.i)).sort((a, b) => (heights[b.i] || 0) - (heights[a.i] || 0));
+    for (const x of order.slice(0, 3)) {
+      const toks = x.l.split(/\s+/);
+      const k = toks.findIndex(isPersonName);
+      if (k < 0) continue;
+      out.name = fixSurname(toks[k]);
+      const other = toks.filter((_, j) => j !== k).join(" ");
+      if (/^[A-Za-z][A-Za-z .'\-]+$/.test(other)) out.nameEn = other;
+      else if (other && (TITLE_WORDS.test(other) || DEPT_WORDS.test(other))) setRole(other);
+      used.add(x.i);
+      break;
+    }
+  }
   const ti = rest.find(x => !used.has(x.i) && TITLE_WORDS.test(x.l) && x.l.length <= 24);
-  if (ti) {
+  if (ti && !out.title) {
     const m = ti.l.match(/^([一-鿿]{2,4})\s+(.+)$/);
-    if (m && !TITLE_WORDS.test(m[1])) { out.name = m[1]; out.title = m[2]; } else out.title = ti.l;
+    if (m && !out.name && isPersonName(m[1])) { out.name = m[1]; setRole(m[2]); } else setRole(ti.l);
     used.add(ti.i);
+  }
+  if (out.title && !out.department) {
+    const dl = rest.find(x => !used.has(x.i) && /^[一-鿿]{2,8}$/.test(x.l) && DEPT_WORDS.test(x.l));
+    if (dl) { out.department = dl.l; used.add(dl.i); }
   }
   if (!out.name) {
     // "王小明 Ming Wang" on one line

@@ -13,7 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="名片夾">
-<link rel="stylesheet" href="css/app.css?v=3">
+<link rel="stylesheet" href="css/app.css?v=4">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -91,9 +91,9 @@
       <button class="kv" id="clearKey" hidden><span class="grow">移除金鑰</span></button>
     </div>
     <div class="note">
-      設定金鑰後，拍照會用 Claude AI 視覺辨識，中英文、直式排版、特殊字體都能逐字讀出，準確度遠高於手機內建辨識。每張名片大約新台幣 1 元以內，由你的 Anthropic 帳戶計費。<br>
-      取得金鑰：到 console.anthropic.com 註冊 → API Keys → Create Key，建議同時設定每月花費上限。金鑰只存在這支手機，只會傳給 Anthropic。<br>
-      沒有金鑰時會使用手機內建辨識（免費、可離線，但準確度較低）。
+      <b>不設金鑰也可以：</b>手機內建的 PaddleOCR 辨識免費、不用連網（第一次需下載約 30 MB），繁體中文辨識準確度很高，一般名片就夠用。<br>
+      設定金鑰後，改用 Claude AI 視覺辨識，對花俏字體、直式排版、手寫或拍得不清楚的名片更可靠。每張名片大約新台幣 1 元以內，由你的 Anthropic 帳戶計費。<br>
+      取得金鑰：到 console.anthropic.com 註冊 → API Keys → Create Key，建議同時設定每月花費上限。金鑰只存在這支手機，只會傳給 Anthropic。
     </div>
 
     <h2>備份與匯出</h2>
@@ -116,7 +116,7 @@
     <div class="group">
       <div class="kv"><span class="grow">名片數量</span><span class="val" id="stCount"></span></div>
       <div class="kv"><span class="grow">名片與照片<span class="k" id="stAvg"></span></span><span class="val" id="stCards"></span></div>
-      <div class="kv"><span class="grow">手機內建辨識引擎<span class="k">中英文辨識模型，下載一次後可離線使用</span></span><span class="val" id="stEngine"></span></div>
+      <div class="kv"><span class="grow">手機內建辨識引擎<span class="k">PaddleOCR 中英文辨識，下載一次後可離線使用</span></span><span class="val" id="stEngine"></span></div>
       <button class="kv" id="clearEngine"><span class="grow">清除辨識引擎<span class="k" id="clearEngineHint">需要時會自動重新下載</span></span></button>
       <button class="kv danger" id="wipe"><span class="grow">刪除全部名片</span></button>
     </div>
@@ -126,7 +126,7 @@
       <ol><li>用 Safari 開啟本頁</li><li>點下方「分享」按鈕</li><li>選「加入主畫面」</li></ol>
       名片與照片只存在這支手機，不會上傳到任何伺服器。換手機或刪除 App 前，請先匯出完整備份到「檔案」或 iCloud Drive。
     </div>
-    <p class="foot">名片夾 2.1</p>
+    <p class="foot">名片夾 2.2</p>
   </div>
 </section>
 
@@ -263,6 +263,6 @@
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script type="module" src="js/app.js?v=3"></script>
+<script type="module" src="js/app.js?v=4"></script>
 </body>
 </html>

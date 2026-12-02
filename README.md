@@ -3,7 +3,8 @@
 名片管理 App（PWA），可在 iPhone Safari「加入主畫面」安裝成 App。名片與照片只存在手機裡。
 
 ## 功能
-- **AI 精準辨識**：在「設定」貼上自己的 Anthropic API 金鑰後，用 Claude 視覺模型逐字讀取名片（正反面、中英文、直式排版），以結構化 JSON 回傳各欄位。沒有金鑰時改用手機內建的 Tesseract.js 辨識（免費、可離線，準確度較低）。
+- **免金鑰辨識（手機內建）**：PaddleOCR PP-OCRv5 mobile 在手機上執行（onnxruntime-web，背景執行緒），免費、離線可用，第一次約下載 30 MB。字典 18,383 字含繁體中文；簡體字自動轉回繁體（只轉 Big5 以外的字）；以字的大小判斷姓名；部門與職稱自動拆開；Email 的 l／1 混淆自動修正。PaddleOCR 無法啟動的手機會改用 Tesseract.js。
+- **AI 精準辨識（選用）**：在「設定」貼上自己的 Anthropic API 金鑰後，用 Claude 視覺模型逐字讀取名片，對花俏字體、直式排版、拍得不清楚的名片更可靠。
 - **辨識結果核對**：自動填入的欄位有黃色底線；名片上每一行文字都列出來，點一下就能指定到任一欄位。
 - **自動裁切與拉正**：自動偵測名片四角，可手動拖曳（有放大鏡），透視校正後再加自動色階。
 - **照片最小化**：裁切後最長邊 1600px、WebP（不支援時用 JPEG）壓縮，一張約 30–150 KB，照片以 Blob 存放（不用 base64），列表只載入 4–8 KB 縮圖。
@@ -23,7 +24,10 @@
 - `js/app.js`：畫面與操作、公司歸類、重複偵測、匯出
 - `js/db.js`：IndexedDB（名片資料＋照片 Blob，含 v1 資料自動升級）
 - `js/image.js`：四角偵測、透視校正、色階、WebP 壓縮、縮圖
-- `js/ocr.js`：Claude AI 辨識（`@anthropic-ai/sdk`）與 Tesseract.js 辨識、欄位解析
+- `js/ocr.js`：辨識引擎選擇（Claude AI／PaddleOCR／Tesseract.js 備用）與欄位解析
+- `js/paddle-worker.js`：PaddleOCR 文字偵測＋辨識（Web Worker）
+- `js/s2t.js`：簡轉繁對照表（OpenCC，僅 Big5 以外的字）
+- `models/`：PaddleOCR 模型檔與授權說明（Apache-2.0，見 `models/README.md`）
 - `manifest.webmanifest`、`sw.js`、`icons/`：PWA 設定、離線快取與圖示
 
 ## 安裝到 iPhone

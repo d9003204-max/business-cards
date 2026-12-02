@@ -157,7 +157,7 @@ progress{width:100%;height:6px;accent-color:var(--accent)}
 .spin{width:16px;height:16px;border:2px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite;flex:none}
 @keyframes sp{to{transform:rotate(360deg)}}
 .lines{display:flex;flex-wrap:wrap;gap:6px}
-.lines button{border:1px solid var(--line);background:var(--surface2);border-radius:8px;padding:4px 9px;font-size:15px;text-align:left}
+.lines button{border:1px solid var(--line);background:var(--surface2);border-radius:8px;padding:4px 9px;font-size:15px;text-align:left;max-width:100%;white-space:normal;word-break:break-all}
 .lines button:active{background:var(--brand-soft)}
 .hint{font-size:14px;color:var(--muted);margin:0 4px}
 form.card-form{display:flex;flex-direction:column;gap:14px}
