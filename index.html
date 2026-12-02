@@ -1,0 +1,714 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f4e5f">
+<meta name="description" content="拍照辨識、快速查詢的名片資料庫，資料只存在你的手機裡。">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<title>名片夾</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="名片夾">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0}
+[hidden]{display:none!important}
+:root{
+  --bg:#f3f1ec; --surface:#ffffff; --ink:#1d2a30; --muted:#61707a; --line:#dcd8cf;
+  --brand:#1f4e5f; --brand-ink:#ffffff; --accent:#d96c3e; --soft:#e5eef1; --danger:#b3361f;
+  --f:-apple-system,"PingFang TC","Heiti TC","Noto Sans TC",system-ui,sans-serif;
+  --top:env(safe-area-inset-top,0px); --bot:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#11181c; --surface:#1a2328; --ink:#e7eef1; --muted:#95a5ad; --line:#2c3a41;
+  --brand:#3d8aa3; --brand-ink:#ffffff; --accent:#f08a5d; --soft:#1f3038; --danger:#ef7a62; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#11181c; --surface:#1a2328; --ink:#e7eef1; --muted:#95a5ad; --line:#2c3a41;
+  --brand:#3d8aa3; --brand-ink:#ffffff; --accent:#f08a5d; --soft:#1f3038; --danger:#ef7a62; color-scheme:dark}
+
+body{background:var(--bg);color:var(--ink);font-family:var(--f);font-size:16px;line-height:1.5;-webkit-text-size-adjust:100%}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* ---------- views ---------- */
+.view{min-height:100dvh;padding:calc(var(--top) + 12px) max(16px,env(safe-area-inset-right)) calc(var(--bot) + 96px) max(16px,env(safe-area-inset-left))}
+.wrap{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+
+/* list header */
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1{font-size:30px;line-height:1.2;margin:0;font-weight:800;letter-spacing:.02em}
+.icon-btn{border:0;background:transparent;width:40px;height:40px;border-radius:20px;display:grid;place-items:center;color:var(--brand)}
+.icon-btn:active{background:var(--soft)}
+.icon-btn svg{width:24px;height:24px}
+
+.search{position:sticky;top:0;z-index:4;background:var(--bg);padding-block:6px;margin-top:-6px}
+.search::before{content:"";position:absolute;inset:auto 0 100%;height:var(--top);background:var(--bg)}
+.search label{display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:0 12px}
+.search svg{width:18px;height:18px;color:var(--muted);flex:none}
+.search input{flex:1;border:0;background:transparent;padding:12px 0;outline:none;min-width:0;font-size:17px}
+.search input::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+.search .clear{border:0;background:var(--line);color:var(--surface);width:20px;height:20px;border-radius:10px;font-size:13px;line-height:20px;padding:0}
+
+.bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.count{color:var(--muted);font-size:14px;margin-right:auto}
+.bar select{font-size:14px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:5px 8px}
+.chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 12px;font-size:14px;color:var(--muted)}
+.chip[aria-pressed="true"]{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
+
+.list{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
+.item{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px}
+.item:active{background:var(--soft)}
+.avatar{flex:none;width:48px;height:48px;border-radius:12px;background:var(--soft);color:var(--brand);display:grid;place-items:center;font-weight:700;font-size:19px;overflow:hidden}
+.avatar img{width:100%;height:100%;object-fit:cover}
+.item .txt{min-width:0;flex:1;display:flex;flex-direction:column}
+.item .nm{font-weight:700;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .sub{color:var(--muted);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .tags{display:flex;gap:4px;margin-top:3px;flex-wrap:wrap}
+.tag{font-size:12px;background:var(--soft);color:var(--brand);border-radius:6px;padding:0 6px}
+mark{background:#ffe08a;color:#1d2a30;border-radius:3px;padding:0 1px}
+
+.empty{text-align:center;color:var(--muted);padding:48px 16px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.empty b{color:var(--ink);font-size:18px}
+
+.fab{position:fixed;right:max(20px,env(safe-area-inset-right));bottom:calc(var(--bot) + 20px);z-index:6;display:flex;gap:10px}
+.fab button{border:0;border-radius:28px;height:56px;padding:0 20px;display:flex;align-items:center;gap:8px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.fab .primary{background:var(--accent);color:#fff}
+.fab .second{background:var(--surface);color:var(--brand);width:56px;padding:0;justify-content:center}
+.fab svg{width:22px;height:22px}
+
+/* ---------- detail ---------- */
+.nav{display:flex;align-items:center;justify-content:space-between;min-height:40px}
+.nav .back{border:0;background:transparent;color:var(--brand);font-size:17px;display:flex;align-items:center;gap:2px;padding:6px 0}
+.nav .back svg{width:22px;height:22px}
+.nav .act{border:0;background:transparent;color:var(--brand);font-size:17px;padding:6px 0;font-weight:600}
+.photo{width:100%;border-radius:14px;border:1px solid var(--line);background:var(--surface);display:block;aspect-ratio:1.7;object-fit:contain}
+.who{display:flex;flex-direction:column;gap:2px}
+.who h2{margin:0;font-size:26px;line-height:1.25}
+.who .sub{color:var(--muted)}
+.actions{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.actions a,.actions button{border:0;text-decoration:none;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 4px;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--brand);font-size:13px}
+.actions [aria-disabled="true"]{opacity:.35;pointer-events:none}
+.actions svg{width:22px;height:22px}
+.fields{background:var(--surface);border:1px solid var(--line);border-radius:14px;margin:0;padding:0 14px}
+.fields div{padding:10px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column}
+.fields div:last-child{border-bottom:0}
+.fields dt{font-size:13px;color:var(--muted)}
+.fields dd{margin:0;word-break:break-word;white-space:pre-wrap}
+.fields dd a{color:var(--brand)}
+.danger-btn{border:1px solid var(--line);background:var(--surface);color:var(--danger);border-radius:12px;padding:12px;width:100%}
+.meta{font-size:13px;color:var(--muted);text-align:center}
+
+/* ---------- edit ---------- */
+.snap{display:flex;flex-direction:column;gap:8px;background:var(--surface);border:1px dashed var(--line);border-radius:14px;padding:14px;align-items:center;text-align:center}
+.snap img{width:100%;border-radius:10px;aspect-ratio:1.7;object-fit:contain;background:var(--bg)}
+.snap .row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.btn{border:1px solid var(--line);background:var(--surface);color:var(--brand);border-radius:10px;padding:8px 14px;font-weight:600}
+.btn.solid{background:var(--brand);border-color:var(--brand);color:var(--brand-ink)}
+.ocr-status{font-size:14px;color:var(--muted)}
+progress{width:100%;height:6px;accent-color:var(--accent)}
+form{display:flex;flex-direction:column;gap:14px}
+fieldset{border:1px solid var(--line);background:var(--surface);border-radius:14px;margin:0;padding:4px 14px}
+.f{display:flex;flex-direction:column;padding:8px 0;border-bottom:1px solid var(--line)}
+.f:last-child{border-bottom:0}
+.f span{font-size:13px;color:var(--muted)}
+.f input,.f textarea{border:0;background:transparent;padding:4px 0;outline:none;font-size:17px;width:100%}
+.f textarea{resize:vertical;min-height:72px}
+.hint{font-size:13px;color:var(--muted);margin:-6px 4px 0}
+.raw{font-size:13px;color:var(--muted)}
+.raw summary{cursor:pointer}
+.raw pre{white-space:pre-wrap;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px;margin:6px 0 0;font-family:inherit}
+
+/* ---------- settings / toast / zoom ---------- */
+.group{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.group button,.group label.row{display:flex;align-items:center;justify-content:space-between;width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;padding:14px;text-align:left;color:var(--ink)}
+.group > :last-child{border-bottom:0}
+.group small{color:var(--muted)}
+.help{font-size:14px;color:var(--muted);margin:0 4px}
+.help ol{padding-left:20px;margin:6px 0}
+.toast{position:fixed;left:50%;bottom:calc(var(--bot) + 90px);transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:15px;z-index:20;max-width:calc(100% - 32px)}
+.zoom{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.92);display:grid;place-items:center;padding:calc(var(--top) + 16px) 8px calc(var(--bot) + 16px)}
+.zoom img{max-width:100%;max-height:100%;object-fit:contain}
+</style>
+</head>
+<body>
+
+<!-- ============ LIST ============ -->
+<main id="vList" class="view">
+  <div class="wrap">
+    <div class="top">
+      <h1>名片夾</h1>
+      <button class="icon-btn" id="btnSettings" aria-label="設定與備份">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </div>
+    <div class="search">
+      <label>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" type="search" placeholder="搜尋姓名、公司、電話、標籤…" autocomplete="off" enterkeyhint="search">
+        <button class="clear" id="qClear" aria-label="清除搜尋" hidden>✕</button>
+      </label>
+    </div>
+    <div class="bar">
+      <span class="count" id="count"></span>
+      <select id="sort" aria-label="排序">
+        <option value="recent">最近新增</option>
+        <option value="name">依姓名</option>
+        <option value="company">依公司</option>
+      </select>
+    </div>
+    <div class="chips" id="chips"></div>
+    <ul class="list" id="list"></ul>
+    <div class="empty" id="empty" hidden></div>
+  </div>
+  <div class="fab">
+    <button class="second" id="btnManual" aria-label="手動新增">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button class="primary" id="btnScan">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+      拍名片
+    </button>
+  </div>
+</main>
+
+<!-- ============ DETAIL ============ -->
+<section id="vDetail" class="view" hidden>
+  <div class="wrap">
+    <div class="nav">
+      <button class="back" data-back><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>名片夾</button>
+      <button class="act" id="btnEdit">編輯</button>
+    </div>
+    <img class="photo" id="dPhoto" alt="名片照片（點一下放大）" hidden>
+    <div class="who"><h2 id="dName"></h2><div class="sub" id="dSub"></div></div>
+    <div class="actions">
+      <a id="aCall"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>撥打</a>
+      <a id="aMsg"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>簡訊</a>
+      <a id="aMail"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/></svg>Email</a>
+      <button id="aSave"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>存聯絡人</button>
+    </div>
+    <dl class="fields" id="dFields"></dl>
+    <button class="danger-btn" id="btnDelete">刪除這張名片</button>
+    <p class="meta" id="dMeta"></p>
+  </div>
+</section>
+
+<!-- ============ EDIT ============ -->
+<section id="vEdit" class="view" hidden>
+  <div class="wrap">
+    <div class="nav">
+      <button class="back" data-back><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>取消</button>
+      <strong id="eTitle">新增名片</strong>
+      <button class="act" id="btnSave">儲存</button>
+    </div>
+    <div class="snap">
+      <img id="ePhoto" alt="名片照片預覽" hidden>
+      <div class="row">
+        <button type="button" class="btn solid" id="btnCam">拍照</button>
+        <button type="button" class="btn" id="btnLib">從相簿選</button>
+        <button type="button" class="btn" id="btnOcr" hidden>重新辨識</button>
+        <button type="button" class="btn" id="btnRmPhoto" hidden>移除照片</button>
+      </div>
+      <div class="ocr-status" id="ocrStatus">拍下名片後會自動辨識文字並填入下方欄位</div>
+      <progress id="ocrProg" max="1" value="0" hidden></progress>
+    </div>
+    <input type="file" id="fCam" accept="image/*" capture="environment" hidden>
+    <input type="file" id="fLib" accept="image/*" hidden>
+    <form id="form" autocomplete="off">
+      <fieldset>
+        <label class="f"><span>姓名</span><input name="name" autocomplete="off"></label>
+        <label class="f"><span>職稱</span><input name="title"></label>
+        <label class="f"><span>公司</span><input name="company"></label>
+      </fieldset>
+      <fieldset>
+        <label class="f"><span>手機</span><input name="mobile" type="tel" inputmode="tel"></label>
+        <label class="f"><span>電話</span><input name="phone" type="tel" inputmode="tel"></label>
+        <label class="f"><span>傳真</span><input name="fax" type="tel" inputmode="tel"></label>
+        <label class="f"><span>Email</span><input name="email" type="email" inputmode="email" autocapitalize="off"></label>
+        <label class="f"><span>網站</span><input name="website" type="url" inputmode="url" autocapitalize="off"></label>
+        <label class="f"><span>LINE ID</span><input name="line" autocapitalize="off"></label>
+        <label class="f"><span>地址</span><input name="address"></label>
+      </fieldset>
+      <fieldset>
+        <label class="f"><span>標籤（用逗號或空白分隔，例如：客戶 展覽2026）</span><input name="tags"></label>
+        <label class="f"><span>備註（在哪認識、聊了什麼…）</span><textarea name="notes"></textarea></label>
+      </fieldset>
+      <p class="hint">辨識結果可能有誤，存檔前請稍微核對。</p>
+      <details class="raw" id="rawBox" hidden><summary>辨識出的原始文字</summary><pre id="rawText"></pre></details>
+    </form>
+  </div>
+</section>
+
+<!-- ============ SETTINGS ============ -->
+<section id="vSettings" class="view" hidden>
+  <div class="wrap">
+    <div class="nav">
+      <button class="back" data-back><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>名片夾</button>
+      <strong>設定與備份</strong><span style="width:48px"></span>
+    </div>
+    <div class="group">
+      <button id="btnExport">匯出備份（JSON，含照片）<small>›</small></button>
+      <label class="row" for="fImport">從備份匯入<small>›</small></label>
+      <button id="btnVcfAll">全部匯出為聯絡人（.vcf）<small>›</small></button>
+    </div>
+    <input type="file" id="fImport" accept=".json,application/json" hidden>
+    <p class="help">資料只存在這支手機的 App 裡，不會上傳到任何伺服器。換手機或刪除 App 前，請先「匯出備份」存到「檔案」或 iCloud Drive。</p>
+    <div class="group">
+      <button id="btnTheme">外觀<small id="themeLabel">跟隨系統</small></button>
+      <button id="btnWipe" style="color:var(--danger)">刪除全部名片<small>›</small></button>
+    </div>
+    <div class="help">
+      <b>安裝到 iPhone 主畫面</b>
+      <ol>
+        <li>用 Safari 開啟這個網頁</li>
+        <li>點下方「分享」按鈕 <span aria-hidden="true">⬆︎</span></li>
+        <li>選「加入主畫面」，就會出現「名片夾」App 圖示</li>
+      </ol>
+      第一次拍照辨識需要網路下載中文辨識模型（約 10 MB），之後可離線使用。
+    </div>
+    <p class="meta" id="storageInfo"></p>
+  </div>
+</section>
+
+<div class="zoom" id="zoom" hidden><img id="zoomImg" alt="名片照片放大"></div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const FIELDS = ["name","title","company","mobile","phone","fax","email","website","line","address","tags","notes"];
+const LABELS = {mobile:"手機",phone:"電話",fax:"傳真",email:"Email",website:"網站",line:"LINE ID",address:"地址",notes:"備註"};
+
+/* ---------------- storage (IndexedDB) ---------------- */
+const DB = (() => {
+  let dbp;
+  const open = () => dbp ||= new Promise((res, rej) => {
+    const r = indexedDB.open("cards-db", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("cards", { keyPath: "id" });
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  const tx = async (mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => {
+      const t = db.transaction("cards", mode), s = t.objectStore("cards");
+      const out = fn(s); t.oncomplete = () => res(out?.result ?? out); t.onerror = () => rej(t.error);
+    });
+  };
+  return {
+    all: () => tx("readonly", s => s.getAll()),
+    put: c => tx("readwrite", s => { s.put(c); }),
+    del: id => tx("readwrite", s => { s.delete(id); }),
+    clear: () => tx("readwrite", s => { s.clear(); }),
+  };
+})();
+
+let cards = [];
+let current = null;      // card being viewed
+let draft = null;        // card being edited
+let activeTag = "";
+const stack = ["vList"];
+
+/* ---------------- navigation ---------------- */
+function show(id, push = true) {
+  document.querySelectorAll(".view").forEach(v => v.hidden = v.id !== id);
+  if (push) { stack.push(id); history.pushState({ v: id }, ""); }
+  window.scrollTo(0, 0);
+}
+function back() { history.back(); }
+window.addEventListener("popstate", () => {
+  $("#zoom").hidden = true;
+  stack.pop(); const id = stack[stack.length - 1] || "vList";
+  if (!stack.length) stack.push("vList");
+  show(id, false);
+  if (id === "vList") renderList();
+  if (id === "vDetail" && current) openDetail(current.id, false);
+});
+document.querySelectorAll("[data-back]").forEach(b => b.onclick = back);
+
+function toast(msg, ms = 2200) {
+  const t = $("#toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.hidden = true, ms);
+}
+
+/* ---------------- search ---------------- */
+// Normalise for matching: lower case, full-width → half-width, strip separators so "0912-345-678" matches "0912345678".
+const norm = s => String(s || "").normalize("NFKC").toLowerCase().replace(/[\s\-().+]/g, "");
+const tagsOf = c => String(c.tags || "").split(/[,，、\s]+/).map(t => t.trim()).filter(Boolean);
+function haystack(c) { return norm(FIELDS.map(f => c[f]).join("|")); }
+function matches(c, terms) { const h = c._h ||= haystack(c); return terms.every(t => h.includes(t)); }
+function hl(text, raw) {
+  const s = esc(text); if (!raw) return s;
+  const words = raw.trim().split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!words.length) return s;
+  try { return s.replace(new RegExp("(" + words.map(esc).join("|") + ")", "gi"), "<mark>$1</mark>"); } catch { return s; }
+}
+
+function renderList() {
+  const raw = $("#q").value;
+  $("#qClear").hidden = !raw;
+  const terms = raw.trim().split(/\s+/).map(norm).filter(Boolean);
+  let rows = cards.filter(c => (!activeTag || tagsOf(c).includes(activeTag)) && matches(c, terms));
+  const sort = $("#sort").value;
+  const coll = new Intl.Collator("zh-Hant-TW-u-co-stroke");
+  if (sort === "name") rows.sort((a, b) => coll.compare(a.name || "~", b.name || "~"));
+  else if (sort === "company") rows.sort((a, b) => coll.compare(a.company || "~", b.company || "~") || coll.compare(a.name || "", b.name || ""));
+  else rows.sort((a, b) => b.createdAt - a.createdAt);
+
+  // tag chips
+  const counts = {};
+  cards.forEach(c => tagsOf(c).forEach(t => counts[t] = (counts[t] || 0) + 1));
+  const tags = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
+  if (activeTag && !counts[activeTag]) activeTag = "";
+  $("#chips").hidden = !tags.length;
+  $("#chips").innerHTML = ["", ...tags].map(t =>
+    `<button class="chip" data-tag="${esc(t)}" aria-pressed="${t === activeTag}">${t ? esc(t) + " " + counts[t] : "全部"}</button>`).join("");
+
+  $("#count").textContent = terms.length || activeTag ? `找到 ${rows.length} / ${cards.length} 張` : `共 ${cards.length} 張名片`;
+  $("#list").innerHTML = rows.map(c => {
+    const sub = [c.title, c.company].filter(Boolean).join(" · ") || c.mobile || c.phone || c.email || "";
+    const ini = (c.name || c.company || "?").trim().charAt(0);
+    const av = c.photo ? `<img src="${c.photo}" alt="" loading="lazy">` : esc(ini);
+    // When the hit is in a field not shown on the row, show that field so the user sees why it matched.
+    let extra = "";
+    if (terms.length) {
+      const shown = norm([c.name, c.title, c.company].join("|"));
+      if (!terms.every(t => shown.includes(t))) {
+        const f = ["mobile","phone","email","address","line","website","notes","fax"].find(f => terms.some(t => norm(c[f]).includes(t)));
+        if (f) extra = `<span class="sub">${LABELS[f]}：${hl(c[f], raw)}</span>`;
+      }
+    }
+    const tg = tagsOf(c).slice(0, 4).map(t => `<span class="tag">${esc(t)}</span>`).join("");
+    return `<li><button class="item" data-id="${c.id}"><span class="avatar">${av}</span><span class="txt">
+      <span class="nm">${hl(c.name || c.company || "（未命名）", raw)}</span>
+      <span class="sub">${hl(sub, raw)}</span>${extra}${tg ? `<span class="tags">${tg}</span>` : ""}</span></button></li>`;
+  }).join("");
+
+  const empty = $("#empty");
+  if (!cards.length) {
+    empty.innerHTML = `<b>還沒有名片</b><span>點右下角「拍名片」，App 會自動辨識名片上的文字。</span>`;
+    empty.hidden = false;
+  } else if (!rows.length) {
+    empty.innerHTML = `<b>找不到符合的名片</b><span>試試其他關鍵字，或只輸入電話的後幾碼。</span>`;
+    empty.hidden = false;
+  } else empty.hidden = true;
+}
+
+$("#q").addEventListener("input", renderList);
+$("#qClear").onclick = () => { $("#q").value = ""; renderList(); $("#q").focus(); };
+$("#sort").onchange = () => { try { localStorage.setItem("cards-sort", $("#sort").value); } catch {} renderList(); };
+$("#chips").onclick = e => { const b = e.target.closest(".chip"); if (!b) return; activeTag = b.dataset.tag; renderList(); };
+$("#list").onclick = e => { const b = e.target.closest(".item"); if (b) openDetail(b.dataset.id); };
+
+/* ---------------- detail ---------------- */
+const telHref = n => "tel:" + String(n).replace(/[^\d+#*,]/g, "");
+function linkify(f, v) {
+  if (f === "mobile" || f === "phone" || f === "fax") return `<a href="${telHref(v)}">${esc(v)}</a>`;
+  if (f === "email") return `<a href="mailto:${esc(v)}">${esc(v)}</a>`;
+  if (f === "website") return `<a href="${esc(/^https?:/i.test(v) ? v : "https://" + v)}" target="_blank" rel="noopener">${esc(v)}</a>`;
+  if (f === "address") return `<a href="https://maps.apple.com/?q=${encodeURIComponent(v)}" target="_blank" rel="noopener">${esc(v)}</a>`;
+  if (f === "line") return `<a href="https://line.me/ti/p/~${encodeURIComponent(v)}" target="_blank" rel="noopener">${esc(v)}</a>`;
+  return esc(v);
+}
+function setAction(el, href) {
+  if (href) { el.href = href; el.removeAttribute("aria-disabled"); } else { el.removeAttribute("href"); el.setAttribute("aria-disabled", "true"); }
+}
+function openDetail(id, push = true) {
+  current = cards.find(c => c.id === id); if (!current) return;
+  const c = current;
+  $("#dName").textContent = c.name || c.company || "（未命名）";
+  $("#dSub").textContent = [c.title, c.company].filter(Boolean).join(" · ");
+  const p = $("#dPhoto"); p.hidden = !c.photo; if (c.photo) p.src = c.photo;
+  const tel = c.mobile || c.phone;
+  setAction($("#aCall"), tel && telHref(tel));
+  setAction($("#aMsg"), c.mobile && "sms:" + c.mobile.replace(/[^\d+]/g, ""));
+  setAction($("#aMail"), c.email && "mailto:" + c.email);
+  const rows = ["mobile","phone","fax","email","website","line","address"].filter(f => c[f]).map(f =>
+    `<div><dt>${LABELS[f]}</dt><dd>${linkify(f, c[f])}</dd></div>`);
+  const tg = tagsOf(c);
+  if (tg.length) rows.push(`<div><dt>標籤</dt><dd>${tg.map(t => `<span class="tag">${esc(t)}</span>`).join(" ")}</dd></div>`);
+  if (c.notes) rows.push(`<div><dt>備註</dt><dd>${esc(c.notes)}</dd></div>`);
+  $("#dFields").innerHTML = rows.join("");
+  $("#dFields").hidden = !rows.length;
+  const d = t => new Date(t).toLocaleDateString("zh-TW");
+  $("#dMeta").textContent = `新增於 ${d(c.createdAt)}` + (c.updatedAt && c.updatedAt - c.createdAt > 60000 ? `，更新於 ${d(c.updatedAt)}` : "");
+  show("vDetail", push);
+}
+$("#dPhoto").onclick = () => { $("#zoomImg").src = current.photo; $("#zoom").hidden = false; };
+$("#zoom").onclick = () => $("#zoom").hidden = true;
+$("#btnEdit").onclick = () => openEdit(current);
+$("#btnDelete").onclick = async () => {
+  if (!confirm(`確定刪除「${current.name || current.company || "這張名片"}」？`)) return;
+  await DB.del(current.id); cards = cards.filter(c => c.id !== current.id);
+  toast("已刪除"); back();
+};
+$("#aSave").onclick = () => shareFile(vcard([current]), (current.name || "contact") + ".vcf", "text/vcard");
+
+/* ---------------- vCard ---------------- */
+function vEsc(s) { return String(s).replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/[,;]/g, m => "\\" + m); }
+function vcard(list) {
+  return list.map(c => {
+    const L = ["BEGIN:VCARD", "VERSION:3.0", `FN:${vEsc(c.name || c.company || "")}`];
+    const n = (c.name || "").trim();
+    // Chinese names: first char is the family name; Western names: last word.
+    if (/^[\u4e00-\u9fff]{2,4}$/.test(n)) L.push(`N:${vEsc(n.slice(0, 1))};${vEsc(n.slice(1))};;;`);
+    else if (n.includes(" ")) { const p = n.split(/\s+/); L.push(`N:${vEsc(p.pop())};${vEsc(p.join(" "))};;;`); }
+    else L.push(`N:${vEsc(n)};;;;`);
+    if (c.company) L.push(`ORG:${vEsc(c.company)}`);
+    if (c.title) L.push(`TITLE:${vEsc(c.title)}`);
+    if (c.mobile) L.push(`TEL;TYPE=CELL:${c.mobile}`);
+    if (c.phone) L.push(`TEL;TYPE=WORK,VOICE:${c.phone}`);
+    if (c.fax) L.push(`TEL;TYPE=WORK,FAX:${c.fax}`);
+    if (c.email) L.push(`EMAIL;TYPE=INTERNET:${c.email}`);
+    if (c.website) L.push(`URL:${c.website}`);
+    if (c.address) L.push(`ADR;TYPE=WORK:;;${vEsc(c.address)};;;;`);
+    const note = [c.line && "LINE: " + c.line, c.notes].filter(Boolean).join("\n");
+    if (note) L.push(`NOTE:${vEsc(note)}`);
+    if (c.photo && list.length === 1) {
+      const b64 = c.photo.split(",")[1]; if (b64) L.push(`PHOTO;ENCODING=b;TYPE=JPEG:${b64}`);
+    }
+    L.push("END:VCARD");
+    return L.join("\r\n");
+  }).join("\r\n");
+}
+async function shareFile(text, name, type) {
+  const file = new File([text], name, { type });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === "AbortError") return; }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+
+/* ---------------- edit ---------------- */
+function openEdit(card, autoCamera = false) {
+  draft = card ? { ...card } : { id: crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2), createdAt: Date.now() };
+  $("#eTitle").textContent = card ? "編輯名片" : "新增名片";
+  const f = $("#form");
+  FIELDS.forEach(k => f.elements[k].value = draft[k] || "");
+  setPhoto(draft.photo);
+  $("#rawBox").hidden = !draft.ocrText; $("#rawText").textContent = draft.ocrText || "";
+  $("#ocrStatus").textContent = draft.photo ? "照片已附上" : "拍下名片後會自動辨識文字並填入下方欄位";
+  $("#ocrProg").hidden = true;
+  show("vEdit");
+  if (autoCamera) $("#fCam").click();
+}
+function setPhoto(src) {
+  const img = $("#ePhoto"); img.hidden = !src; if (src) img.src = src;
+  $("#btnOcr").hidden = $("#btnRmPhoto").hidden = !src;
+  $("#btnCam").textContent = src ? "重拍" : "拍照";
+}
+$("#btnScan").onclick = () => openEdit(null, true);
+$("#btnManual").onclick = () => openEdit(null);
+$("#btnCam").onclick = () => $("#fCam").click();
+$("#btnLib").onclick = () => $("#fLib").click();
+$("#btnRmPhoto").onclick = () => { draft.photo = ""; setPhoto(""); };
+$("#btnOcr").onclick = () => runOcr(draft.photo, true);
+["#fCam", "#fLib"].forEach(s => $(s).onchange = async e => {
+  const file = e.target.files[0]; e.target.value = ""; if (!file) return;
+  try {
+    const { store, ocr } = await loadImage(file);
+    draft.photo = store; setPhoto(store);
+    runOcr(ocr, false);
+  } catch { toast("無法讀取這張照片"); }
+});
+
+// Returns a compact JPEG for storage and a larger one for OCR accuracy.
+async function loadImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const draw = (max, q) => {
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const cv = document.createElement("canvas");
+      cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      return cv.toDataURL("image/jpeg", q);
+    };
+    return { store: draw(1200, .78), ocr: draw(2000, .92) };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+$("#btnSave").onclick = async () => {
+  const f = $("#form");
+  FIELDS.forEach(k => draft[k] = f.elements[k].value.trim());
+  if (!FIELDS.some(k => draft[k]) && !draft.photo) { toast("請至少填一個欄位或拍一張照片"); return; }
+  draft.updatedAt = Date.now(); delete draft._h;
+  await DB.put(draft);
+  const i = cards.findIndex(c => c.id === draft.id);
+  if (i >= 0) cards[i] = { ...draft }; else cards.push({ ...draft });
+  const id = draft.id, wasNew = i < 0;
+  toast("已儲存");
+  // After saving: new card → go to its detail page (replacing the editor); edited card → back to detail.
+  current = cards.find(c => c.id === id);
+  if (wasNew) { stack.pop(); stack.push("vDetail"); history.replaceState({}, ""); openDetail(id, false); }
+  else back();
+};
+
+/* ---------------- OCR ---------------- */
+let workerP = null;
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+}
+async function getWorker(onProgress) {
+  if (!workerP) workerP = (async () => {
+    await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
+    return Tesseract.createWorker(["chi_tra", "eng"], 1, { logger: m => getWorker.cb?.(m) });
+  })().catch(e => { workerP = null; throw e; });
+  getWorker.cb = onProgress;
+  return workerP;
+}
+async function runOcr(src, overwrite) {
+  if (!src) return;
+  const st = $("#ocrStatus"), pg = $("#ocrProg");
+  st.textContent = "準備辨識…"; pg.hidden = false; pg.removeAttribute("value");
+  try {
+    const w = await getWorker(m => {
+      const names = { "loading tesseract core": "載入辨識引擎", "loading language traineddata": "下載中文辨識模型", "initializing api": "初始化", "recognizing text": "辨識文字中" };
+      if (names[m.status]) st.textContent = names[m.status] + (m.progress ? ` ${Math.round(m.progress * 100)}%` : "…");
+      if (typeof m.progress === "number") pg.value = m.progress;
+    });
+    const { data } = await w.recognize(src);
+    const text = cleanText(data.text);
+    draft.ocrText = text; $("#rawText").textContent = text; $("#rawBox").hidden = !text;
+    const parsed = parseCard(text);
+    const f = $("#form"); let filled = 0;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && (overwrite || !f.elements[k].value.trim())) { f.elements[k].value = v; filled++; }
+    }
+    st.textContent = filled ? `已自動填入 ${filled} 個欄位，請核對` : "沒辨識到可用的資料，請手動輸入";
+  } catch (e) {
+    st.textContent = navigator.onLine ? "辨識失敗，請重試或手動輸入" : "第一次辨識需要網路，請連線後按「重新辨識」";
+  } finally { pg.hidden = true; }
+}
+
+// Tesseract puts spaces between CJK characters; remove them, keep spaces in Latin text.
+function cleanText(t) {
+  return String(t || "").normalize("NFKC")
+    .replace(/([\u3400-\u9fff\uff00-\uffef])[ \t]+(?=[\u3400-\u9fff\uff00-\uffef])/g, "$1")
+    .split("\n").map(l => l.trim()).filter(l => l.length > 1 || /[\u4e00-\u9fff]/.test(l)).join("\n");
+}
+
+const RE_EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+const RE_URL = /\b((?:https?:\/\/)?(?:www\.)[^\s,;，]+|https?:\/\/[^\s,;，]+)/i;
+const RE_PHONE = /(\+?\d[\d\s\-().#]{6,}\d)/g;
+const CO_WORDS = /(股份有限公司|有限公司|公司|企業|集團|事務所|工作室|協會|基金會|銀行|醫院|診所|學校|大學|商行|實業|科技|工業|國際|建設|Co\.|Ltd|Inc|Corp|Company|LLC|Group|Studio)/i;
+const TITLE_WORDS = /(董事長|總經理|副總|執行長|營運長|技術長|財務長|總監|協理|經理|副理|襄理|主任|課長|組長|處長|部長|專員|助理|秘書|顧問|工程師|設計師|業務|代表|負責人|創辦人|合夥人|律師|會計師|醫師|教授|講師|老師|店長|主管|Manager|Director|President|CEO|CTO|CFO|COO|Founder|Engineer|Designer|Consultant|Sales|Officer|Head|Lead|Partner|Specialist|Assistant|Representative)/i;
+const ADDR = /(\d{3,6}\s*)?(台|臺|新北|桃園|台中|臺中|台南|臺南|高雄|基隆|新竹|苗栗|彰化|南投|雲林|嘉義|屏東|宜蘭|花蓮|台東|臺東|澎湖|金門|連江)?.{0,6}(市|縣).{0,30}(路|街|大道|段|巷|弄|號)/;
+
+function parseCard(text) {
+  const out = {}; const lines = text.split("\n");
+  const used = new Set();
+  const email = text.match(RE_EMAIL); if (email) out.email = email[0];
+  const url = text.replace(RE_EMAIL, "").match(RE_URL); if (url) out.website = url[1].replace(/[.)]+$/, "");
+
+  lines.forEach((l, i) => {
+    if (RE_EMAIL.test(l) || /www\.|https?:/i.test(l)) used.add(i);
+    const ln = l.match(/line\s*(?:id)?\s*[:：]?\s*(@?[\w.\-]+)/i); if (ln && !out.line) { out.line = ln[1]; used.add(i); }
+    // phones — classify by label on the same line, or 09xx pattern for mobiles
+    const nums = l.match(RE_PHONE);
+    if (nums) for (let n of nums) {
+      n = n.trim(); const digits = n.replace(/\D/g, "");
+      if (digits.length < 7 || digits.length > 15) continue;
+      const before = l.slice(0, l.indexOf(n)).toLowerCase();
+      const isFax = /fax|傳真|f[:：]/.test(before.slice(-8));
+      const isMobile = /^(\+?886\s*-?\s*9|09)/.test(n.replace(/[()\s]/g, "")) || /mobile|cell|手機|行動|m[:：]/.test(before.slice(-8));
+      if (isFax) out.fax ||= n; else if (isMobile) out.mobile ||= n; else out.phone ||= n;
+      used.add(i);
+    }
+    if (!out.address && (/地址|addr/i.test(l) || ADDR.test(l))) {
+      out.address = l.replace(/^(地址|address|addr\.?)\s*[:：]?\s*/i, "").trim(); used.add(i);
+    }
+  });
+
+  const rest = lines.map((l, i) => ({ l: l.replace(/^[^\w\u4e00-\u9fff]+|[^\w\u4e00-\u9fff.)]+$/g, ""), i })).filter(x => !used.has(x.i) && x.l);
+  const co = rest.find(x => CO_WORDS.test(x.l));
+  if (co) { out.company = co.l; used.add(co.i); }
+  const ti = rest.find(x => !used.has(x.i) && TITLE_WORDS.test(x.l) && x.l.length <= 24);
+  if (ti) {
+    // A line like "王小明 業務經理" holds both name and title.
+    const m = ti.l.match(/^([\u4e00-\u9fff]{2,4})\s+(.+)$/);
+    if (m && !TITLE_WORDS.test(m[1])) { out.name = m[1]; out.title = m[2]; } else out.title = ti.l;
+    used.add(ti.i);
+  }
+  if (!out.name) {
+    const cand = rest.filter(x => !used.has(x.i));
+    const zh = cand.find(x => /^[\u4e00-\u9fff]{2,4}$/.test(x.l.replace(/\s/g, "")) && !CO_WORDS.test(x.l));
+    const en = cand.find(x => /^[A-Z][a-zA-Z'\-]+(\s[A-Z][a-zA-Z'\-.]+){1,2}$/.test(x.l));
+    if (zh) out.name = zh.l.replace(/\s/g, ""); else if (en) out.name = en.l;
+  }
+  return out;
+}
+
+/* ---------------- settings ---------------- */
+$("#btnSettings").onclick = async () => {
+  show("vSettings");
+  try {
+    const e = await navigator.storage?.estimate?.();
+    const persisted = await navigator.storage?.persisted?.();
+    $("#storageInfo").textContent = `${cards.length} 張名片` + (e ? `，約佔 ${(e.usage / 1048576).toFixed(1)} MB` : "") + (persisted ? "，已設為永久保存" : "");
+  } catch {}
+};
+$("#btnExport").onclick = () => {
+  const data = { app: "cards", version: 1, exportedAt: new Date().toISOString(), cards: cards.map(({ _h, ...c }) => c) };
+  const d = new Date().toISOString().slice(0, 10);
+  shareFile(JSON.stringify(data), `名片夾備份-${d}.json`, "application/json");
+};
+$("#fImport").onchange = async e => {
+  const file = e.target.files[0]; e.target.value = ""; if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const list = Array.isArray(data) ? data : data.cards;
+    if (!Array.isArray(list)) throw 0;
+    let added = 0, updated = 0;
+    for (const c of list) {
+      if (!c || typeof c !== "object" || !c.id) continue;
+      const clean = { id: String(c.id), createdAt: +c.createdAt || Date.now(), updatedAt: +c.updatedAt || Date.now() };
+      FIELDS.forEach(k => clean[k] = typeof c[k] === "string" ? c[k] : "");
+      if (typeof c.photo === "string" && c.photo.startsWith("data:image/")) clean.photo = c.photo;
+      if (typeof c.ocrText === "string") clean.ocrText = c.ocrText;
+      const i = cards.findIndex(x => x.id === clean.id);
+      if (i >= 0) { if (clean.updatedAt >= (cards[i].updatedAt || 0)) { cards[i] = clean; await DB.put(clean); updated++; } }
+      else { cards.push(clean); await DB.put(clean); added++; }
+    }
+    toast(`匯入完成：新增 ${added} 張，更新 ${updated} 張`, 3000);
+  } catch { toast("這不是有效的名片夾備份檔"); }
+};
+$("#btnVcfAll").onclick = () => { if (!cards.length) return toast("還沒有名片"); shareFile(vcard(cards), "名片夾聯絡人.vcf", "text/vcard"); };
+$("#btnWipe").onclick = async () => {
+  if (!cards.length) return toast("還沒有名片");
+  if (!confirm(`確定刪除全部 ${cards.length} 張名片？建議先匯出備份。`)) return;
+  if (!confirm("真的要全部刪除嗎？此動作無法復原。")) return;
+  await DB.clear(); cards = []; toast("已全部刪除");
+};
+const THEMES = [["", "跟隨系統"], ["light", "淺色"], ["dark", "深色"]];
+function applyTheme(t) {
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  $("#themeLabel").textContent = THEMES.find(x => x[0] === t)[1];
+}
+$("#btnTheme").onclick = () => {
+  const cur = document.documentElement.dataset.theme || "";
+  const next = THEMES[(THEMES.findIndex(x => x[0] === cur) + 1) % 3][0];
+  applyTheme(next); try { localStorage.setItem("cards-theme", next); } catch {}
+};
+
+/* ---------------- boot ---------------- */
+(async () => {
+  try { applyTheme(localStorage.getItem("cards-theme") || ""); } catch { applyTheme(""); }
+  try { const s = localStorage.getItem("cards-sort"); if (s) $("#sort").value = s; } catch {}
+  history.replaceState({ v: "vList" }, "");
+  try { cards = await DB.all(); } catch { toast("無法開啟資料庫（請關閉私密瀏覽）", 4000); }
+  renderList();
+  navigator.storage?.persist?.().catch(() => {});
+})();
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+</script>
+</body>
+</html>
