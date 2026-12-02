@@ -1,6 +1,8 @@
-// Network first, falling back to cache so the app opens offline; OCR files from the CDN are cached after first use.
-const CACHE = "cards-v1";
-const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png"];
+// Network first, falling back to cache so the app opens offline.
+// The OCR engine and the Anthropic SDK from the CDN are cached after first use.
+const CACHE = "cards-v2";
+const SHELL = ["./", "index.html", "css/app.css?v=2", "js/app.js?v=2", "js/db.js", "js/image.js", "js/ocr.js",
+  "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("cards-") && k !== CACHE).map(k => caches.delete(k)))));
