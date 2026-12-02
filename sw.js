@@ -1,11 +1,14 @@
-// Network first, falling back to cache so the app opens offline.
-// The OCR engine and the Anthropic SDK from the CDN are cached after first use.
-const CACHE = "cards-v3";
-const SHELL = ["./", "index.html", "css/app.css?v=3", "js/app.js?v=3", "js/db.js", "js/image.js", "js/ocr.js",
-  "manifest.webmanifest", "icons/icon-180.png?v=2", "icons/icon-192.png?v=2"];
+// App files: network first, falling back to cache so the app opens offline.
+// Engine files (the on-device OCR models in models/ and version-pinned CDN files such as
+// onnxruntime-web and the Anthropic SDK) never change at a given URL: cache first, in a separate
+// cache that survives app updates, so the ~30 MB recognition engine is downloaded only once.
+const CACHE = "cards-v4";
+const ENGINE = "engine-v1";
+const SHELL = ["./", "index.html", "css/app.css?v=4", "js/app.js?v=4", "js/db.js", "js/image.js", "js/ocr.js?v=4",
+  "js/paddle-worker.js?v=1", "js/s2t.js?v=1", "manifest.webmanifest", "icons/icon-180.png?v=2", "icons/icon-192.png?v=2"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("cards-") && k !== CACHE).map(k => caches.delete(k)))));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => (k.startsWith("cards-") && k !== CACHE) || (k.startsWith("engine-") && k !== ENGINE)).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 self.addEventListener("fetch", e => {
@@ -13,9 +16,19 @@ self.addEventListener("fetch", e => {
   const url = new URL(e.request.url);
   const same = url.origin === location.origin;
   const cdn = /(^|\.)jsdelivr\.net$/.test(url.host);
-  // Recognition models (*.traineddata) are already stored by tesseract.js itself; caching them
-  // here as well would keep a second ~4.6 MB copy.
+  // Tesseract (fallback engine) stores its own models; don't keep a second copy.
   if ((!same && !cdn) || /traineddata/.test(url.pathname)) return;
+  const engine = cdn || (same && url.pathname.includes("/models/"));
+  if (engine) {
+    e.respondWith(caches.open(ENGINE).then(async c => {
+      const hit = await c.match(e.request);
+      if (hit) return hit;
+      const r = await fetch(e.request);
+      if (r.ok) c.put(e.request, r.clone());
+      return r;
+    }));
+    return;
+  }
   e.respondWith(
     fetch(e.request).then(r => {
       if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); }

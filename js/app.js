@@ -1,6 +1,6 @@
 import * as DB from "./db.js";
 import * as IMG from "./image.js";
-import { FIELD_KEYS, aiExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine } from "./ocr.js";
+import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine } from "./ocr.js?v=4";
 
 /* ============================== helpers ============================== */
 const $ = s => document.querySelector(s);
@@ -697,8 +697,17 @@ async function recognize() {
     try {
       const canv = await Promise.all(used.map(s => s.canvas || IMG.loadToCanvas(s.blob)));
       const pg = $("#ocrProg"); pg.hidden = false; pg.removeAttribute("value");
-      result = await localExtract(canv, m => setStatus(m, "busy"), p => (pg.value = p));
-      engine = "local";
+      try {
+        result = await paddleExtract(canv, m => setStatus(m, "busy"), p => (pg.value = p));
+        engine = "paddle";
+      } catch (e) {
+        // Phone can't run the PaddleOCR engine (very old iOS, out of memory…): fall back to Tesseract.
+        console.error(e);
+        if (!navigator.onLine) throw e;
+        setStatus("改用備用辨識引擎…", "busy");
+        result = await localExtract(canv, m => setStatus(m, "busy"), p => (pg.value = p));
+        engine = "local";
+      }
     } catch (e) {
       console.error(e);
       if (run === recogRun) { setStatus(navigator.onLine ? "辨識失敗，請重試或手動輸入" : "第一次使用手機辨識需要網路下載模型", "err"); $("#ocrRun").hidden = false; }
@@ -715,7 +724,7 @@ async function recognize() {
   }
   renderLines(result.lines);
   $("#ocrRun").hidden = false;
-  $("#ocrEngine").textContent = engine === "ai" ? `AI 辨識（${AI_MODEL}）` : "手機內建辨識" + (key ? "" : "・到「設定」加入 AI 金鑰可大幅提升準確度");
+  $("#ocrEngine").textContent = engine === "ai" ? `AI 辨識（${AI_MODEL}）` : engine === "paddle" ? "手機內建辨識（PaddleOCR，免費、離線）" : "備用辨識引擎（Tesseract）";
   setStatus(n ? `已自動填入 ${n} 個欄位` : "沒有新的資料可以填入，請檢查照片或手動輸入", n ? "ok" : "");
 }
 $("#ocrRun").onclick = () => { userEdited.clear(); recognize(); };
@@ -901,7 +910,7 @@ async function showStorage(key) {
   } catch (e) { console.error(e); }
 }
 $("#clearEngine").onclick = async () => {
-  if (!confirm("清除手機內建辨識引擎？名片資料不受影響。下次沒有 AI 金鑰時拍照，會重新下載（約 8 MB）。")) return;
+  if (!confirm("清除手機內建辨識引擎？名片資料不受影響。下次沒有 AI 金鑰時拍照，會重新下載（約 30 MB）。")) return;
   await clearLocalEngine();
   toast("已清除辨識引擎");
   renderSettings();
