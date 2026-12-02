@@ -2,7 +2,8 @@
 // gentle auto-levels → compress (WebP when the browser can encode it, else JPEG).
 
 const WORK_MAX = 2600;   // longest edge kept in memory while cropping
-export const OUT_MAX = 1600;    // longest edge of the stored card photo (sharp enough to read 6pt text)
+// Longest edge of the stored card photo. A 9 cm card at 1400 px is ≈395 dpi: 6pt print stays crisp.
+export const OUT_MAX = 1400;
 
 export function canvas(w, h) {
   const c = document.createElement("canvas");
@@ -165,11 +166,15 @@ export function autoLevels(img) {
 
 function toBlob(c, type, q) { return new Promise(res => c.toBlob(res, type, q)); }
 
-/** Smallest file that still looks sharp: WebP q0.8 where supported (≈30–40% smaller than JPEG), else JPEG q0.82. */
+/**
+ * Smallest file that still looks sharp: WebP where the browser can encode it, else JPEG
+ * (iPhone Safari cannot encode WebP from a canvas, so phones get JPEG).
+ * A business card is mostly flat paper and text, so moderate quality loses nothing visible.
+ */
 export async function encode(c) {
-  const webp = await toBlob(c, "image/webp", 0.8);
+  const webp = await toBlob(c, "image/webp", 0.74);
   if (webp && webp.type === "image/webp") return webp;
-  return toBlob(c, "image/jpeg", 0.82);
+  return toBlob(c, "image/jpeg", 0.76);
 }
 
 /** Small landscape thumbnail for the list (≈4–8 KB). */

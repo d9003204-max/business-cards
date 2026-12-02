@@ -73,4 +73,8 @@ export const delPhoto = key => run("photos", "readwrite", s => { s.delete(key); 
 export const deleteCard = id => run(["cards", "photos"], "readwrite", (cs, ps) => {
   cs.delete(id); ps.delete(id + ":front"); ps.delete(id + ":back");
 });
+export const photoBytes = async () => {
+  const all = await run("photos", "readonly", s => s.getAll());
+  return { count: all.length, bytes: all.reduce((n, b) => n + (b?.size || 0), 0) };
+};
 export const clearAll = () => run(["cards", "photos"], "readwrite", (cs, ps) => { cs.clear(); ps.clear(); });

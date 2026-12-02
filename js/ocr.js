@@ -126,6 +126,19 @@ async function worker(onProgress) {
   return workerP;
 }
 
+/** Free the space used by the on-device engine: cached engine files + Tesseract's model store. */
+export async function clearLocalEngine() {
+  if (workerP) { try { (await workerP).terminate(); } catch {} workerP = null; }
+  if (window.caches) {
+    for (const name of await caches.keys()) {
+      const c = await caches.open(name);
+      for (const req of await c.keys()) if (/tesseract|projectnaptha/.test(req.url)) await c.delete(req);
+    }
+  }
+  // tesseract.js keeps downloaded models in IndexedDB via idb-keyval's default database
+  await new Promise(r => { const q = indexedDB.deleteDatabase("keyval-store"); q.onsuccess = q.onerror = q.onblocked = () => r(); });
+}
+
 /** canvases: [front, back?]. */
 export async function localExtract(canvases, onStatus = () => {}, onProgress = () => {}) {
   const names = { "loading tesseract core": "載入辨識引擎", "loading language traineddata": "下載中文辨識模型（首次約 10 MB）", "initializing api": "初始化", "recognizing text": "辨識文字中" };

@@ -6,14 +6,14 @@
 <meta name="theme-color" content="#1f4e5f">
 <meta name="description" content="拍照精準辨識、依公司自動歸類的名片管理 App，資料只存在你的手機裡。">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/icon-180.png">
-<link rel="icon" href="icons/favicon-32.png" sizes="32x32">
+<link rel="apple-touch-icon" href="icons/icon-180.png?v=2">
+<link rel="icon" href="icons/favicon-32.png?v=2" sizes="32x32">
 <title>名片夾</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="名片夾">
-<link rel="stylesheet" href="css/app.css?v=2">
+<link rel="stylesheet" href="css/app.css?v=3">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -115,7 +115,9 @@
     <h2>資料</h2>
     <div class="group">
       <div class="kv"><span class="grow">名片數量</span><span class="val" id="stCount"></span></div>
-      <div class="kv"><span class="grow">使用空間</span><span class="val" id="stSize"></span></div>
+      <div class="kv"><span class="grow">名片與照片<span class="k" id="stAvg"></span></span><span class="val" id="stCards"></span></div>
+      <div class="kv"><span class="grow">手機內建辨識引擎<span class="k">中英文辨識模型，下載一次後可離線使用</span></span><span class="val" id="stEngine"></span></div>
+      <button class="kv" id="clearEngine"><span class="grow">清除辨識引擎<span class="k" id="clearEngineHint">需要時會自動重新下載</span></span></button>
       <button class="kv danger" id="wipe"><span class="grow">刪除全部名片</span></button>
     </div>
 
@@ -124,7 +126,7 @@
       <ol><li>用 Safari 開啟本頁</li><li>點下方「分享」按鈕</li><li>選「加入主畫面」</li></ol>
       名片與照片只存在這支手機，不會上傳到任何伺服器。換手機或刪除 App 前，請先匯出完整備份到「檔案」或 iCloud Drive。
     </div>
-    <p class="foot">名片夾 2.0</p>
+    <p class="foot">名片夾 2.1</p>
   </div>
 </section>
 
@@ -255,12 +257,12 @@
 <div class="scrim" id="scrim" hidden></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" hidden></div>
 <div class="overlay lock" id="lock" hidden>
-  <img src="icons/icon-180.png" alt="">
+  <img src="icons/icon-180.png?v=2" alt="">
   <h3 style="margin:0">名片夾已鎖定</h3>
   <button class="btn solid" id="unlockBtn"><svg class="i"><use href="#i-lock"/></svg>用 Face ID 解鎖</button>
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script type="module" src="js/app.js?v=2"></script>
+<script type="module" src="js/app.js?v=3"></script>
 </body>
 </html>

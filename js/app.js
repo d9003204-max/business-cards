@@ -1,6 +1,6 @@
 import * as DB from "./db.js";
 import * as IMG from "./image.js";
-import { FIELD_KEYS, aiExtract, localExtract, testKey, explainAiError, AI_MODEL } from "./ocr.js";
+import { FIELD_KEYS, aiExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine } from "./ocr.js";
 
 /* ============================== helpers ============================== */
 const $ = s => document.querySelector(s);
@@ -878,12 +878,34 @@ function renderSettings() {
   $("#keyState").textContent = key ? "已設定・拍照時使用 AI 辨識" : "未設定・使用手機內建辨識";
   $("#clearKey").hidden = !key;
   $("#stCount").textContent = `${cards.length} 張・${[...companies.keys()].filter(Boolean).length} 家公司`;
-  navigator.storage?.estimate?.().then(e => ($("#stSize").textContent = kb(e.usage || 0))).catch(() => {});
+  showStorage(key);
   const last = +ls.get("cards-last-backup", "0");
   $("#backupNote").textContent = last ? `上次備份：${fmtTime(last)}` : "還沒有備份過。建議每月匯出一次完整備份到 iCloud Drive。";
   $("#lockSw").checked = !!ls.get("cards-lock");
   $("#themeVal").textContent = THEMES.find(t => t[0] === (document.documentElement.dataset.theme || ""))[1];
 }
+// Card data is measured exactly (photo Blobs + records); everything else the browser reports
+// for this site is the on-device OCR engine and the offline app cache.
+async function showStorage(key) {
+  try {
+    const photos = await DB.photoBytes();
+    const text = new Blob([JSON.stringify(cards.map(strip))]).size;
+    const mine = photos.bytes + text;
+    $("#stCards").textContent = kb(mine);
+    $("#stAvg").textContent = photos.count ? `照片平均每張 ${kb(photos.bytes / photos.count)}` : "";
+    const est = await navigator.storage?.estimate?.();
+    const engine = Math.max(0, (est?.usage || 0) - mine);
+    $("#stEngine").textContent = engine > 512 * 1024 ? "約 " + kb(engine) : "未下載";
+    $("#clearEngine").hidden = engine < 512 * 1024;
+    $("#clearEngineHint").textContent = key ? "已使用 AI 辨識，可以放心清除" : "需要時會自動重新下載";
+  } catch (e) { console.error(e); }
+}
+$("#clearEngine").onclick = async () => {
+  if (!confirm("清除手機內建辨識引擎？名片資料不受影響。下次沒有 AI 金鑰時拍照，會重新下載（約 8 MB）。")) return;
+  await clearLocalEngine();
+  toast("已清除辨識引擎");
+  renderSettings();
+};
 $("#saveKey").onclick = async () => {
   const v = $("#apiKey").value.trim();
   if (!v) { toast("請先貼上金鑰"); return; }
