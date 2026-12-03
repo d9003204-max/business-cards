@@ -405,7 +405,11 @@ function analyze(src) {
   return { k, w, h, rgba, dir, lines, best, quad };
 }
 
-export function detectEdges(src) {
+/**
+ * opts.live (camera preview): only report a card that is clearly visible — a false hit there would take a
+ * photo by itself. Accepts the normal case, or a close-up where at least two real card edges were seen.
+ */
+export function detectEdges(src, opts = {}) {
   const a = analyze(src);
   const { w, h, rgba, k } = a;
   const toSrc = q => q.map(([x, y]) => [x / k, y / k]);
@@ -421,7 +425,7 @@ export function detectEdges(src) {
     // A low-contrast card (black card on a dark desk) in a camera photo (4:3) with plenty of table around it
     // is still accepted; a close-up where the card fills most of the frame goes to the border-aware path.
     const camera = Math.abs(Math.max(w, h) / Math.min(w, h) - 4 / 3) < 0.06 && polyArea(a.quad) <= w * h * 0.6;
-    if ((good || camera) && touch === 0) return refine(src, toSrc(a.quad), 1 / k);
+    if ((good || (camera && !opts.live)) && touch === 0) return refine(src, toSrc(a.quad), 1 / k);
     normal = { quad: a.quad, good };
   }
   // The card fills (part of) the frame: an already-cropped photo being cropped again, or a close-up.
@@ -429,8 +433,10 @@ export function detectEdges(src) {
   const asp = Math.max(w, h) / Math.min(w, h);
   if (asp >= 1.25 && asp <= 2.4 || normal) {
     const f = frameQuad(a);
+    if (f && opts.live && f.fixed.filter(x => !x).length < 2) return null;
     if (f) return refineLines(src, f.lines.map(L => ({ th: L.th, rho: L.rho / k })), f.fixed, 1 / k);
   }
+  if (opts.live) return null;
   return normal ? refine(src, toSrc(normal.quad), 1 / k) : null;
 }
 

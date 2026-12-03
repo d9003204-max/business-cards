@@ -13,7 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="名片夾">
-<link rel="stylesheet" href="css/app.css?v=6">
+<link rel="stylesheet" href="css/app.css?v=7">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -35,12 +35,15 @@
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.8-6.2-3.2-6.2 3.2L7 14.2 2 9.3l6.9-1z"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+  <symbol id="i-qr" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 17h4v4h-4"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M9 3 3 6v15l6-3 6 3 6-3V3l-6 3-6-3zM9 3v15M15 6v15"/></symbol>
 </svg>
 
 <!-- ================= TAB: 名片 ================= -->
 <main id="pCards" class="page" data-tab="cards">
   <div class="col">
-    <div class="title-row"><h1>名片夾</h1><span class="meta" id="cardsMeta"></span></div>
+    <div class="title-row"><h1>名片夾</h1><span class="meta" id="cardsMeta"></span>
+      <span class="tools"><button class="ibtn" id="mapBtn" aria-label="地圖"><svg class="i"><use href="#i-pin"/></svg></button><button class="ibtn" id="myQrBtn" aria-label="我的電子名片"><svg class="i"><use href="#i-qr"/></svg></button></span></div>
     <div class="search"><label><svg class="i"><use href="#i-search"/></svg>
       <input id="q" type="search" placeholder="姓名、公司、電話末碼、標籤…" autocomplete="off" enterkeyhint="search" aria-label="搜尋名片">
       <button class="x" id="qx" aria-label="清除" hidden>✕</button></label></div>
@@ -126,7 +129,7 @@
       <ol><li>用 Safari 開啟本頁</li><li>點下方「分享」按鈕</li><li>選「加入主畫面」</li></ol>
       名片與照片只存在這支手機，不會上傳到任何伺服器。換手機或刪除 App 前，請先匯出完整備份到「檔案」或 iCloud Drive。
     </div>
-    <p class="foot">名片夾 2.6</p>
+    <p class="foot">名片夾 2.7</p>
   </div>
 </section>
 
@@ -138,6 +141,7 @@
       <span></span>
       <div class="r"><button class="ibtn" id="dFav" aria-label="星號"><svg class="i"><use href="#i-star"/></svg></button><button class="tbtn bold" id="dEdit">編輯</button></div>
     </div>
+    <div class="review" id="dReview" hidden></div>
     <div class="photos" id="dPhotos"></div>
     <div class="hero"><h3 id="dName"></h3><div class="role" id="dRole"></div><button class="co" id="dCo"></button></div>
     <div class="acts">
@@ -156,6 +160,7 @@
       <button id="aShare"><svg class="i"><use href="#i-share"/></svg>分享名片</button>
       <button id="aIcs"><svg class="i"><use href="#i-cal"/></svg>加入行事曆</button>
     </div>
+    <button class="btn wide" id="dMe">設為我的電子名片</button>
     <button class="btn danger wide" id="dDel">刪除這張名片</button>
     <p class="foot" id="dFoot"></p>
   </div>
@@ -228,6 +233,26 @@
 
 <input type="file" id="fCam" accept="image/*" capture="environment" hidden>
 <input type="file" id="fLib" accept="image/*" hidden>
+<input type="file" id="fMulti" accept="image/*" multiple hidden>
+
+<!-- live camera -->
+<div class="overlay cam" id="cam" hidden>
+  <video id="camVideo" playsinline muted autoplay></video>
+  <svg class="camSvg" aria-hidden="true"><polygon id="camPoly"/></svg>
+  <header>
+    <button class="tbtn" id="camClose">關閉</button>
+    <strong>拍名片</strong>
+    <label class="camBatch">連拍 <input type="checkbox" class="switch" id="camBatch"></label>
+  </header>
+  <div class="camMsg" id="camMsg">把名片放進畫面</div>
+  <button class="btn" id="camSys" hidden>改用系統相機</button>
+  <footer>
+    <button class="camSide" id="camLib">相簿</button>
+    <button class="shutter" id="camShot" aria-label="拍照"></button>
+    <button class="camSide" id="camDone" hidden>完成 <b id="camN">0</b></button>
+  </footer>
+  <div class="camFlash" id="camFlash" hidden></div>
+</div>
 
 <nav class="tabbar" id="tabbar" aria-label="主選單">
   <button data-go="cards" aria-current="page"><svg class="i"><use href="#i-card"/></svg>名片</button>
@@ -263,7 +288,26 @@
   <button class="btn solid" id="unlockBtn"><svg class="i"><use href="#i-lock"/></svg>用 Face ID 解鎖</button>
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
+<div class="pill" id="batchPill" hidden></div>
 
-<script type="module" src="js/app.js?v=8"></script>
+<!-- my e-card: a vCard QR code the other person scans with the iPhone camera -->
+<div class="overlay myqr" id="myqr" hidden>
+  <button class="close" id="myqrClose" aria-label="關閉">✕</button>
+  <div class="qrcard">
+    <h3 id="qrName"></h3><p class="qrsub" id="qrSub"></p>
+    <canvas id="qrCv" aria-label="我的電子名片 QR code"></canvas>
+    <p class="qrtip">請對方用 iPhone 相機對準掃描，就能把你加入通訊錄。<br>螢幕調亮一點比較好掃。</p>
+    <button class="btn" id="qrShare">分享 QR 圖片</button>
+  </div>
+</div>
+
+<!-- map -->
+<section id="pMap" class="page sub map-page" hidden>
+  <div class="nav"><button class="tbtn l" data-back><svg class="i"><use href="#i-back"/></svg>返回</button><strong>名片地圖</strong><button class="tbtn r" id="mapLocate">我的位置</button></div>
+  <div id="mapStatus" class="map-status"></div>
+  <div id="map"></div>
+</section>
+
+<script type="module" src="js/app.js?v=9"></script>
 </body>
 </html>

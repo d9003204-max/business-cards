@@ -1,7 +1,8 @@
 // Image pipeline: load → find the card's four corners → perspective-correct crop →
 // gentle auto-levels → compress (WebP when the browser can encode it, else JPEG).
 
-import { detectEdges, refine } from "./edges.js?v=4";
+import { detectEdges, refine } from "./edges.js?v=5";
+export { refine };
 
 const WORK_MAX = 2600;   // longest edge kept in memory while cropping
 // Longest edge of the stored card photo. A 9 cm card at 1400 px is ≈395 dpi: 6pt print stays crisp.
@@ -45,6 +46,11 @@ export function insetQuad(w, h, f = 0.06) {
  * Find the card in the photo: edge/line based detector first (js/edges.js), then the older
  * colour-region method as a fallback, snapped to the exact boundary. Returns null if neither works.
  */
+/** Camera preview: strict detection only (see detectEdges opts.live), no fallbacks. */
+export function detectLive(src) {
+  try { return detectEdges(src, { live: true }); } catch (e) { console.error(e); return null; }
+}
+
 export function detectQuad(src) {
   try {
     const q = detectEdges(src);
