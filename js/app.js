@@ -1,6 +1,6 @@
 import * as DB from "./db.js";
-import * as IMG from "./image.js?v=6";
-import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine } from "./ocr.js?v=6";
+import * as IMG from "./image.js?v=7";
+import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine } from "./ocr.js?v=7";
 
 /* ============================== helpers ============================== */
 const $ = s => document.querySelector(s);

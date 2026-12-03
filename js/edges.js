@@ -305,7 +305,7 @@ function bestQuad(dir, lines, w, h, rgba) {
     const lens = sides.map(([u, v]) => Math.hypot(v[0] - u[0], v[1] - u[1]));
     if (Math.min(...lens) < minSide) continue;
     const asp = (lens[0] + lens[2]) / (lens[1] + lens[3]);
-    if (asp > 4 || asp < 0.25) continue;
+    if (asp > 2.6 || asp < 0.38) continue;          // business-card proportions (incl. vertical cards, some perspective)
     const f = sides.map(([u, v]) => support(dir, w, h, u, v));
     if (Math.min(...f) < 0.3) continue;
     // long, continuously supported outline wins
@@ -418,8 +418,9 @@ export function detectEdges(src) {
     // the card just inside its edges; a text block inside an already-cropped card has paper on both sides
     const good = (cc.reduce((s, x) => s + x, 0) / 4 >= 0.55 && Math.min(...cc) >= 0.3) || ringDiffers(rgba, w, h, a.quad);
     // the usual case: a card lying on a table, background visible all round
-    // A camera photo (4:3) is never an already-cropped card, so a low-contrast card on a dark desk is still accepted.
-    const camera = Math.abs(Math.max(w, h) / Math.min(w, h) - 4 / 3) < 0.06;
+    // A low-contrast card (black card on a dark desk) in a camera photo (4:3) with plenty of table around it
+    // is still accepted; a close-up where the card fills most of the frame goes to the border-aware path.
+    const camera = Math.abs(Math.max(w, h) / Math.min(w, h) - 4 / 3) < 0.06 && polyArea(a.quad) <= w * h * 0.6;
     if ((good || camera) && touch === 0) return refine(src, toSrc(a.quad), 1 / k);
     normal = { quad: a.quad, good };
   }
@@ -462,7 +463,7 @@ const nearBorder = (u, v, w, h, f = 0.025) => {
 };
 
 /**
- * Start from the photo's four borders; move a border inward only onto a real edge close to it that has
+ * Start from the photo's four borders; move a border inward only onto a real edge near it (≤25%) that has
  * a strip of table outside it. [top, right, bottom, left] lines in analysis pixels + which are borders.
  */
 function frameQuad(a) {
@@ -473,31 +474,81 @@ function frameQuad(a) {
   const cands = [];
   for (let s = 0; s < 4; s++) {
     const horiz = s % 2 === 0, dim = dims[s], len = horiz ? w : h;
-    const maxD = Math.floor(dim * 0.08), minD = Math.max(1, dim * 0.004);
-    // Scan every straight line in the zone next to this border (depth at each end, 1 px steps) and keep
-    // the one most completely backed by edges running along it, with a colour change across it.
+    const maxD = Math.floor(dim * 0.25), minD = Math.max(1, dim * 0.004);
+    // 1. Every straight line in the zone next to this border (depth at each end, coarse 2 px grid) that is
+    //    well backed by edges running along it and has a colour change across it.
     const P = (d, at) => horiz ? [at, s === 0 ? d : h - d] : [s === 3 ? d : w - d, at];
-    let best = null;
-    for (let d1 = Math.ceil(minD); d1 <= maxD; d1++) for (let d2 = Math.ceil(minD); d2 <= maxD; d2++) {
-      if (Math.abs(d1 - d2) > len * 0.07) continue;                  // at most ~4° off the border
+    const evalLine = (d1, d2) => {
+      if (d1 < minD || d2 < minD || d1 > maxD || d2 > maxD || Math.abs(d1 - d2) > len * 0.07) return null;  // ≤ ~4° tilt
       const pa = P(d1, 0), pb = P(d2, len);
       const sup = support(dir, w, h, pa, pb);
-      if (sup < 0.6 || (best && sup < best.sup - 0.03)) continue;
-      if (crossContrast(rgba, w, h, pa, pb, 9) < 0.6) continue;
-      const depth = Math.max(d1, d2);
-      // strongest wins; when about equally strong, the one nearer the border (thinnest strip)
-      if (!best || sup > best.sup + 0.03 || depth < best.depth) best = { sup, d1, d2, depth, pa, pb };
+      if (sup < 0.6 || crossContrast(rgba, w, h, pa, pb, 9) < 0.6) return null;
+      return { sup, d1, d2, depth: Math.max(d1, d2), pa, pb };
+    };
+    const found = [];
+    for (let d1 = Math.ceil(minD); d1 <= maxD; d1 += 2) for (let d2 = Math.ceil(minD); d2 <= maxD; d2 += 2) {
+      const c = evalLine(d1, d2); if (c) found.push(c);
+    }
+    // keep distinct lines (strongest within ±4 px), then fine-tune each to 1 px
+    found.sort((x, y) => y.sup - x.sup);
+    const lines4 = [];
+    for (const c of found) if (!lines4.some(o => Math.abs(o.d1 - c.d1) <= 4 && Math.abs(o.d2 - c.d2) <= 4)) lines4.push(c);
+    const tuned = lines4.map(c0 => { let b = c0; for (let e1 = -2; e1 <= 2; e1++) for (let e2 = -2; e2 <= 2; e2++) { const c = evalLine(c0.d1 + e1, c0.d2 + e2); if (c && c.sup > b.sup) b = c; } return b; })
+      .sort((x, y) => (x.d1 + x.d2) - (y.d1 + y.d2));
+    // 2. Colour of everything between the border and a line, and how uniform it is (a narrow shadow of
+    //    the same hue counts as table).
+    const stripStats = c => {
+      const pts = [];
+      for (let t = 0.1; t <= 0.9; t += 0.05) for (const f of [0.15, 0.35, 0.5, 0.65, 0.85]) {
+        const x = c.pa[0] + (c.pb[0] - c.pa[0]) * t, y = c.pa[1] + (c.pb[1] - c.pa[1]) * t, dd = (c.d1 + (c.d2 - c.d1) * t) * f;
+        pts.push(s === 0 ? [x, y - (c.d1 + (c.d2 - c.d1) * t) + dd] : s === 2 ? [x, y + (c.d1 + (c.d2 - c.d1) * t) - dd] : s === 3 ? [x - (c.d1 + (c.d2 - c.d1) * t) + dd, y] : [x + (c.d1 + (c.d2 - c.d1) * t) - dd, y]);
+      }
+      const med = medianColor(rgba, w, h, pts); if (!med) return { med: null, uni: 0 };
+      const sm = med[0] + med[1] + med[2] + 1;
+      // the table's own variation (texture, noise, light falloff): median distance from the median colour
+      const dev = [];
+      for (const [x, y] of pts) { const xi = Math.round(x), yi = Math.round(y); if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue; const i = (yi * w + xi) * 4; dev.push(Math.hypot(rgba[i] - med[0], rgba[i + 1] - med[1], rgba[i + 2] - med[2])); }
+      dev.sort((p, q) => p - q);
+      const tol = Math.min(45, Math.max(10, 3 * (dev[dev.length >> 1] || 0)));
+      let ok = 0, n = 0;
+      for (const [x, y] of pts) {
+        const xi = Math.round(x), yi = Math.round(y); if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
+        const i = (yi * w + xi) * 4, r = rgba[i], g = rgba[i + 1], bl = rgba[i + 2], sp = r + g + bl + 1; n++;
+        const close = Math.hypot(r - med[0], g - med[1], bl - med[2]) < 45;
+        const shade = sp < sm && sp > 0.4 * sm && Math.hypot(r / sp - med[0] / sm, g / sp - med[1] / sm) < 0.03;   // same table in shadow (a shadow darkens, it doesn't blacken)
+        if (close || shade) ok++;
+      }
+      return { med, tol, uni: n ? ok / n : 0 };
+    };
+    // fraction of points just inside the line that are NOT table colour (i.e. the card starts here)
+    const insideNotTable = (c, med, tol) => {
+      const sm = med[0] + med[1] + med[2] + 1; let not = 0, n = 0;
+      for (let t = 0.08; t <= 0.92; t += 0.04) {
+        const d = c.d1 + (c.d2 - c.d1) * t + 3, [x, y] = P(d, len * t), xi = Math.round(x), yi = Math.round(y);
+        if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
+        const i = (yi * w + xi) * 4, r = rgba[i], g = rgba[i + 1], bl = rgba[i + 2], sp = r + g + bl + 1; n++;
+        const table = Math.hypot(r - med[0], g - med[1], bl - med[2]) < tol || (sp < sm - 6 && sp > 0.4 * sm && Math.hypot(r / sp - med[0] / sm, g / sp - med[1] / sm) < 0.03);
+        if (!table) not++;
+      }
+      return n ? not / n : 0;
+    };
+    // The card's edge: the best-supported line with only table (or its shadow) outside it, up to the
+    // border, and card — not table — right inside it. A printed band's inner line has band in its strip;
+    // the shadow-to-table line has shadow inside it; a tilted line crossing the edge has table inside it.
+    let best = null;
+    for (const c of tuned) {
+      const st = stripStats(c);
+      // a strip only a few pixels wide is partly the blurred edge itself: be less strict there
+      if (!st.med || st.uni < (c.depth <= dim * 0.025 ? 0.75 : 0.9)) continue;
+      if (insideNotTable(c, st.med, st.tol) < 0.8) continue;
+      // about equally strong: the one nearer the border (keeps the card's own band)
+      const distinct = best && Math.abs(c.depth - best.depth) > 6;   // a different line, not a variant of the same edge
+      if (!best || (!distinct && c.sup > best.sup) || (distinct && (c.sup > best.sup + 0.05 || (Math.abs(c.sup - best.sup) <= 0.05 && c.depth < best.depth)))) best = { ...c, color: st.med };
     }
     if (best) {
       const [x1, y1] = best.pa, [x2, y2] = best.pb;
       const th = Math.atan2(x2 - x1, -(y2 - y1));                      // normal of the line through pa, pb
       best.L = { th, rho: x1 * Math.cos(th) + y1 * Math.sin(th), deg: ((th * 180 / Math.PI) % 180 + 180) % 180 };
-      const pts = [];
-      for (let t = 0.15; t <= 0.85; t += 0.05) {
-        const x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t, dd = (best.d1 + (best.d2 - best.d1) * t) / 2;
-        pts.push(s === 0 ? [x, y - dd] : s === 2 ? [x, y + dd] : s === 3 ? [x - dd, y] : [x + dd, y]);
-      }
-      best.color = medianColor(rgba, w, h, pts);
       cands[s] = best;
     }
   }
@@ -511,8 +562,13 @@ function frameQuad(a) {
   };
   for (let s = 0; s < 4; s++) {
     const c = cands[s]; if (!c || !c.color) continue;
-    const shared = cands.some((o, j) => j !== s && o && sim(o.color, c.color));
-    if (shared || c.depth <= dims[s] * 0.04) { out[s] = c.L; fixed[s] = false; }
+    const opp = cands[(s + 2) % 4], adj = [cands[(s + 1) % 4], cands[(s + 3) % 4]];
+    const sharedOpp = opp && sim(opp.color, c.color), sharedAdj = adj.some(o => o && sim(o.color, c.color));
+    // How deep a strip may be trimmed depends on the evidence that it is table, not a printed band:
+    //  same table on the opposite side (a close-up: strips above and below the card) → up to 25%
+    //  same table on a neighbouring side → up to 12%;  a lone strip → only a thin one (≤ 4%)
+    const lim = sharedOpp ? 0.25 : sharedAdj ? 0.12 : 0.04;
+    if (c.depth <= dims[s] * lim) { out[s] = c.L; fixed[s] = false; }
   }
   return { lines: out, fixed };
 }
@@ -554,4 +610,5 @@ function refineLines(src, lines, fixed, scale = 4) {
   if (pts.some(p => !p)) return orderPts(rough);
   return orderPts(pts);
 }
+
 
