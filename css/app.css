@@ -225,3 +225,56 @@ legend{float:left;width:100%;font-size:14px;font-weight:600;color:var(--muted);p
 .status .msg span{min-width:0;flex:1}
 /* in the crop screen, messages appear above the photo so they don't hide the card's bottom edge */
 body.cropping .toast{bottom:auto;top:calc(var(--top) + 96px)}
+/* fields / text with characters the recogniser was unsure about */
+.f.unsure input{background:linear-gradient(transparent 70%,var(--accent-soft) 70%)}
+.unsure-hint{font-size:14px;color:var(--muted);padding-top:2px}
+.unsure-hint b,.lines b{color:var(--accent);font-weight:700;text-decoration:underline wavy var(--accent);text-underline-offset:3px}
+/* ---------- live camera ---------- */
+.cam{background:#000;color:#fff;overflow:hidden}
+.cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cam .camSvg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.cam #camPoly{fill:rgba(212,98,47,.10);stroke:#fff;stroke-width:3;stroke-dasharray:10 8;transition:stroke .15s}
+.cam.ready #camPoly{stroke:#ffb38f;stroke-dasharray:none}
+.cam header{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;padding:calc(var(--top) + 6px) 12px 10px;background:linear-gradient(rgba(0,0,0,.55),transparent)}
+.cam header .tbtn{color:#fff}
+.camBatch{display:flex;align-items:center;gap:8px;font-size:15px}
+.camMsg{position:absolute;left:16px;right:16px;bottom:calc(var(--bot) + 140px);text-align:center;font-size:16px;padding:8px 12px;border-radius:12px;background:rgba(0,0,0,.5);margin:0 auto;max-width:420px}
+.camMsg.ok{background:rgba(47,125,79,.85)}
+.camMsg.err{background:rgba(179,54,31,.9)}
+#camSys{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--bot) + 200px)}
+.cam footer{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:18px 24px calc(var(--bot) + 22px);background:linear-gradient(transparent,rgba(0,0,0,.6))}
+.shutter{width:76px;height:76px;border-radius:50%;border:5px solid #fff;background:rgba(255,255,255,.25);justify-self:center}
+.shutter:active{background:#fff}
+.camSide{justify-self:center;border:0;background:rgba(255,255,255,.18);color:#fff;border-radius:22px;height:44px;padding:0 16px;font-size:16px}
+#camDone{background:var(--accent)}
+.camFlash{position:absolute;inset:0;background:#fff;opacity:.7;pointer-events:none}
+/* exhibition mode */
+.review{background:var(--warn-soft);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.review p{margin:0;font-size:15px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.review .row2{display:flex;gap:8px;margin-top:4px}
+.pill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tabbar) + 86px);z-index:9;background:var(--ink);color:var(--bg);font-size:14px;padding:8px 14px;border-radius:20px;display:flex;align-items:center;gap:8px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.sheet-input{border:1px solid var(--line);background:var(--surface2);border-radius:10px;padding:11px 12px;font-size:16px;outline:none;width:100%}
+.status .msg .spin{flex:none;min-width:16px}
+/* my e-card QR */
+.myqr{background:var(--bg);display:flex;align-items:center;justify-content:center;padding:calc(var(--top) + 56px) 20px calc(var(--bot) + 24px)}
+.myqr .close{position:absolute;top:calc(var(--top) + 8px);right:12px;border:0;background:var(--surface);color:var(--ink);width:44px;height:44px;border-radius:22px;font-size:20px;box-shadow:var(--shadow)}
+.qrcard{background:#fff;color:#16232a;border-radius:20px;padding:22px 20px;display:flex;flex-direction:column;align-items:center;gap:8px;width:100%;max-width:400px;box-shadow:0 8px 30px rgba(0,0,0,.15);text-align:center}
+.qrcard h3{margin:0;font-size:24px}
+.qrsub{margin:0;color:#56656e;font-size:15px}
+#qrCv{width:100%;max-width:320px;height:auto;image-rendering:pixelated}
+.qrtip{margin:0;font-size:14px;color:#56656e;line-height:1.6}
+.title-row .tools{display:flex;gap:2px;margin-left:auto;align-self:center}
+
+/* map */
+.page.sub.map-page{padding-bottom:0}
+.map-status{font-size:15px;color:var(--muted);min-height:24px;padding:4px 2px 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.map-status .linkbtn{border:0;background:none;color:var(--brand);font-size:15px;font-weight:600;padding:0}
+#map{height:calc(100dvh - var(--top) - 100px - var(--bot));margin:0 -16px;border-top:1px solid var(--line);background:var(--surface2);z-index:0}
+.pin{background:none;border:0}
+.pin span{display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);color:#fff;font-weight:700;font-size:15px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.pin span{line-height:1}
+.pin span>i{transform:rotate(45deg);font-style:normal}
+.leaflet-popup-content{margin:10px 12px;font:15px/1.4 var(--f)}
+.pop-row{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid #e1ddd4;background:none;padding:6px 0;color:#16232a;cursor:pointer}
+.pop-row b{display:block;font-size:16px}.pop-row small{color:#56656e;font-size:13px}
+.pop-addr{color:#8a979e;font-size:13px;padding-top:6px}

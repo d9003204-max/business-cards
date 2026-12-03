@@ -204,15 +204,22 @@ async function recognize(img, box) {
   }
   const out = await rec.run({ [rec.inputNames[0]]: new ort.Tensor("float32", t, [1, 3, REC_H, TW]) });
   const o = out[rec.outputNames[0]], [, T, C] = o.dims, p = o.data;
-  // CTC greedy decode
+  // CTC greedy decode, keeping each character's probability (the best frame of its run) so the app
+  // can point out characters the model was unsure about
   let text = "", prev = -1, conf = 0, n = 0;
+  const cc = [];
   for (let i = 0; i < T; i++) {
     let best = 0, bv = -Infinity;
     for (let j = 0; j < C; j++) { const v = p[i * C + j]; if (v > bv) { bv = v; best = j; } }
-    if (best !== 0 && best !== prev) { text += chars[best] ?? ""; conf += bv; n++; }
+    if (best !== 0 && best !== prev) { const ch = chars[best] ?? ""; text += ch; for (let k = 0; k < ch.length; k++) cc.push(bv); conf += bv; n++; }
+    else if (best !== 0 && best === prev && cc.length) cc[cc.length - 1] = Math.max(cc[cc.length - 1], bv);
     prev = best;
   }
-  return { text: fixText(text.trim()), conf: n ? conf / n : 0, vertical };
+  // trim spaces together with their probabilities; fixText maps 1 character to 1 character
+  let a = 0, b = text.length;
+  while (a < b && text[a] === " ") a++;
+  while (b > a && text[b - 1] === " ") b--;
+  return { text: fixText(text.slice(a, b)), cc: cc.slice(a, b), conf: n ? conf / n : 0, vertical };
 }
 
 /* ---------------- lines ---------------- */
@@ -241,7 +248,11 @@ function toLines(items) {
     out.push(cur);
   }
   // h = text height of the tallest piece: the person's name is normally the largest text on a card
-  return out.map(items => ({ text: items.map(i => i.text).join(" "), h: Math.round(Math.max(...items.map(i => i.h))) }));
+  return out.map(items => ({
+    text: items.map(i => i.text).join(" "),
+    cc: items.flatMap((i, k) => (k ? [1] : []).concat(i.cc.map(v => +v.toFixed(3)))),   // per-character probability
+    h: Math.round(Math.max(...items.map(i => i.h))),
+  }));
 }
 
 self.onmessage = async e => {

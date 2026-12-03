@@ -2,10 +2,10 @@
 // Engine files (the on-device OCR models in models/ and version-pinned CDN files such as
 // onnxruntime-web and the Anthropic SDK) never change at a given URL: cache first, in a separate
 // cache that survives app updates, so the ~30 MB recognition engine is downloaded only once.
-const CACHE = "cards-v8";
+const CACHE = "cards-v9";
 const ENGINE = "engine-v1";
-const SHELL = ["./", "index.html", "css/app.css?v=6", "js/app.js?v=8", "js/db.js", "js/image.js?v=8", "js/edges.js?v=4", "js/ocr.js?v=8",
-  "js/paddle-worker.js?v=1", "js/s2t.js?v=1", "manifest.webmanifest", "icons/icon-180.png?v=2", "icons/icon-192.png?v=2"];
+const SHELL = ["./", "index.html", "css/app.css?v=7", "js/app.js?v=9", "js/db.js", "js/image.js?v=9", "js/edges.js?v=5", "js/ocr.js?v=9",
+  "js/camera.js?v=1", "js/map.js?v=1", "js/vendor/qrcode.mjs?v=1", "js/paddle-worker.js?v=2", "js/s2t.js?v=1", "manifest.webmanifest", "icons/icon-180.png?v=2", "icons/icon-192.png?v=2"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => (k.startsWith("cards-") && k !== CACHE) || (k.startsWith("engine-") && k !== ENGINE)).map(k => caches.delete(k)))));

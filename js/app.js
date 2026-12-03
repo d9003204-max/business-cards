@@ -1,6 +1,8 @@
 import * as DB from "./db.js";
-import * as IMG from "./image.js?v=8";
-import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine } from "./ocr.js?v=8";
+import * as IMG from "./image.js?v=9";
+import * as Camera from "./camera.js?v=1";
+import { qrcode } from "./vendor/qrcode.mjs?v=1";
+import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine, LOW_CONF } from "./ocr.js?v=9";
 
 /* ============================== helpers ============================== */
 const $ = s => document.querySelector(s);
@@ -19,7 +21,7 @@ const kb = n => n < 1024 * 1024 ? Math.round(n / 1024) + " KB" : (n / 1048576).t
 const uid = () => crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
 const split = v => String(v || "").split(/\s*\/\s*|\s*[;；]\s*/).map(s => s.trim()).filter(Boolean);
 const tagsOf = c => String(c.tags || "").split(/[,，、\s]+/).map(t => t.trim()).filter(Boolean);
-const displayName = c => c.name || c.nameEn || c.company || "（未命名）";
+const displayName = c => c.name || c.nameEn || c.company || (c.pending ? "（辨識中）" : "（未命名）");
 const telHref = n => "tel:" + String(n).replace(/[^\d+#*,]/g, "").replace("#", ",");
 
 const ALL_FIELDS = [...FIELD_KEYS, "metDate", "followUp", "metAt", "tags", "notes"];
@@ -99,6 +101,7 @@ function buildCompanies() {
 
 /* ============================== state ============================== */
 let cards = [];
+let mapMod = null;   // js/map.js, loaded the first time the map opens
 let companies = new Map();
 let tab = "cards";
 let activeTag = "";
@@ -116,6 +119,7 @@ function refreshAll() {
 
 /* ============================== navigation ============================== */
 function showPage(id) {
+  if (id !== "pMap") mapMod?.stop();
   $$(".page").forEach(p => (p.hidden = p.id !== id));
   const sub = stack.length > 0;
   $("#tabbar").hidden = sub;
@@ -161,6 +165,7 @@ function closeOverlays() {
   if (!$("#crop").hidden) { $("#cropCancel").click(); closed = true; }
   if (!$("#sheet").hidden) { closeSheet(); closed = true; }
   if (!$("#zoom").hidden) { viewer.close(); closed = true; }
+  if (!$("#myqr").hidden) { $("#myqrClose").click(); closed = true; }
   return closed;
 }
 
@@ -206,7 +211,8 @@ function rowHTML(c, q = "", opts = {}) {
       if (f) extra = `<span class="sub">${LABEL[f]}：${hl(c[f], q)}</span>`;
     }
   }
-  const tags = [dueTag(c), ...tagsOf(c).slice(0, 3).map(t => `<span class="tag">${esc(t)}</span>`)].join("");
+  const state = c.pending ? '<span class="tag warn">辨識中…</span>' : c.review ? '<span class="tag due">待核對</span>' : "";
+  const tags = [state, dueTag(c), ...tagsOf(c).slice(0, 3).map(t => `<span class="tag">${esc(t)}</span>`)].join("");
   const en = c.name && c.nameEn ? `<span class="en">${hl(c.nameEn, q)}</span>` : "";
   return `<li><button class="row" data-id="${esc(c.id)}">${thumbHTML(c)}<span class="txt">
     <span class="nm">${hl(displayName(c), q)}${en}${c.fav ? '<span class="star">★</span>' : ""}</span>
@@ -220,7 +226,8 @@ function renderCards() {
   $("#qx").hidden = !q;
   const terms = termsOf(q);
   const coll = new Intl.Collator("zh-Hant-TW-u-co-stroke");
-  let rows = cards.filter(c => (activeTag === "" || (activeTag === "★" ? c.fav : tagsOf(c).includes(activeTag))) && terms.every(t => hay(c).includes(t)));
+  const tagOk = c => activeTag === "" || (activeTag === "★" ? c.fav : activeTag === "⚑" ? (c.review || c.pending) : tagsOf(c).includes(activeTag));
+  let rows = cards.filter(c => tagOk(c) && terms.every(t => hay(c).includes(t)));
   const sort = $("#sort").value;
   if (sort === "name") rows.sort((a, b) => coll.compare(displayName(a), displayName(b)));
   else if (sort === "company") rows.sort((a, b) => coll.compare(a.company || a.companyEn || "\uffff", b.company || b.companyEn || "\uffff") || coll.compare(displayName(a), displayName(b)));
@@ -230,8 +237,10 @@ function renderCards() {
   cards.forEach(c => tagsOf(c).forEach(t => (counts[t] = (counts[t] || 0) + 1)));
   const tags = Object.keys(counts).sort((a, b) => counts[b] - counts[a]);
   const favs = cards.filter(c => c.fav).length;
-  if (activeTag && activeTag !== "★" && !counts[activeTag]) activeTag = "";
-  const chips = [["", "全部"], ...(favs ? [["★", `★ 星號 ${favs}`]] : []), ...tags.map(t => [t, `${t} ${counts[t]}`])];
+  if (activeTag && activeTag !== "★" && activeTag !== "⚑" && !counts[activeTag]) activeTag = "";
+  const toReview = cards.filter(c => c.review || c.pending).length;
+  if (activeTag === "⚑" && !toReview) activeTag = "";
+  const chips = [["", "全部"], ...(toReview ? [["⚑", `待核對 ${toReview}`]] : []), ...(favs ? [["★", `★ 星號 ${favs}`]] : []), ...tags.map(t => [t, `${t} ${counts[t]}`])];
   $("#chips").hidden = chips.length < 2;
   $("#chips").innerHTML = chips.map(([v, l]) => `<button class="chip" data-tag="${esc(v)}" aria-pressed="${v === activeTag}">${esc(l)}</button>`).join("");
 
@@ -386,9 +395,28 @@ async function photoSrc(c, side) {
 
 let current = null;
 function openDetail(id) { push("pDetail", () => renderDetail(id)); }
+/** Banner on cards from exhibition mode: still recognising / please check (doubtful fields, possible duplicate). */
+function renderReview(c) {
+  const el = $("#dReview");
+  if (c.pending) { el.hidden = false; el.innerHTML = `<p><span class="spin"></span>正在背景辨識這張名片…</p>`; return; }
+  if (!c.review) { el.hidden = true; return; }
+  const doubtful = Object.keys(c.unsure || {}).map(k => LABEL[k]).filter(Boolean);
+  const dup = c.dupOf && cards.find(x => x.id === c.dupOf);
+  el.hidden = false;
+  el.innerHTML = `<p><b>請核對這張名片</b>　${c.ocrFailed ? "辨識失敗，請手動輸入。" : "連拍或批次匯入的名片，請對照照片確認資料。"}</p>
+    ${doubtful.length ? `<p>不確定的字在：${esc(doubtful.join("、"))}</p>` : ""}
+    ${dup ? `<p>可能和「<a href="#" data-dup="${esc(dup.id)}">${esc(displayName(dup))}</a>」是同一個人</p>` : ""}
+    <div class="row2"><button class="btn solid" id="rvEdit">核對並修改</button><button class="btn" id="rvOk">資料正確</button></div>`;
+  el.querySelector("#rvEdit").onclick = () => openEdit(current);
+  el.querySelector("#rvOk").onclick = async () => { c.review = false; c.unsure = {}; delete c.dupOf; await saveCard(c); refreshAll(); toast("已核對"); };
+  const a = el.querySelector("[data-dup]"); if (a) a.onclick = e => { e.preventDefault(); openDetail(a.dataset.dup); };
+}
+
 function renderDetail(id) {
   const c = current = cards.find(x => x.id === id);
   if (!c) { back(); return; }
+  renderReview(c);
+  $("#dMe").textContent = ls.get("cards-me") === c.id ? "這是我的電子名片・顯示 QR code" : "設為我的電子名片";
   $("#dName").innerHTML = esc(displayName(c)) + (c.name && c.nameEn ? ` <small>${esc(c.nameEn)}</small>` : "");
   $("#dRole").textContent = [c.title, c.department].filter(Boolean).join(" · ");
   const g = companies.get(c._co);
@@ -548,6 +576,66 @@ const viewer = (() => {
 $("#dCo").onclick = () => current?._co && openCompany(current._co);
 $("#dEdit").onclick = () => openEdit(current);
 $("#dFav").onclick = async () => { current.fav = !current.fav; await saveCard(current); refreshAll(); toast(current.fav ? "已加入星號" : "已移除星號"); };
+
+/* ---------- my e-card: vCard QR code ---------- */
+qrcode.stringToBytes = s => Array.from(new TextEncoder().encode(s));   // UTF-8, so Chinese scans correctly
+$("#dMe").onclick = () => {
+  if (ls.get("cards-me") !== current.id) { ls.set("cards-me", current.id); renderDetail(current.id); toast("已設為我的電子名片，名片頁右上角可以快速打開"); }
+  showMyQR();
+};
+$("#myQrBtn").onclick = () => showMyQR();
+
+/* ============================== map ============================== */
+const mapDeps = () => ({
+  el: $("#map"), status: $("#mapStatus"), cards, color: colorFor, name: displayName, open: openDetail,
+  save: c => DB.putCard(strip(c)),
+  allowed: () => ls.get("cards-geo") === "1",
+  ask: () => new Promise(ok => {
+    let answered = false;
+    openSheet(`<h4>查詢地址的位置</h4><p>要把名片放上地圖，需要把名片上的<b>地址</b>送到 OpenStreetMap 的查詢服務換成座標，地圖底圖也從 OpenStreetMap 下載。</p>
+      <p>只會送出地址，不會送出姓名、電話、Email 或照片。查過的位置存在這支手機裡，之後不用再查。</p>
+      <div class="opts"><button class="btn solid wide" id="geoOk">同意並查詢</button><button class="btn wide" id="geoNo">不要</button></div>`, s => {
+      s.querySelector("#geoOk").onclick = () => { answered = true; ls.set("cards-geo", "1"); closeSheet(); ok(true); };
+      s.querySelector("#geoNo").onclick = () => { answered = true; closeSheet(); ok(false); };
+    });
+    const t = setInterval(() => { if ($("#sheet").hidden) { clearInterval(t); if (!answered) ok(false); } }, 300);
+  }),
+});
+$("#mapBtn").onclick = async () => {
+  let first = true;
+  push("pMap", () => { if (!first) mapMod?.show(mapDeps()); });   // coming back from a card: refresh
+  first = false;
+  try { mapMod ||= await import("./map.js?v=1"); } catch (e) { console.error(e); $("#mapStatus").textContent = "地圖載入失敗"; return; }
+  const deps = mapDeps();
+  if (!deps.allowed() && cards.some(c => c.address && !c.geo)) { if (!(await deps.ask())) { $("#mapStatus").textContent = ""; } }
+  mapMod.show(deps);
+};
+$("#mapLocate").onclick = () => mapMod?.locate($("#mapStatus"));
+async function showMyQR() {
+  const me = cards.find(c => c.id === ls.get("cards-me"));
+  if (!me) {
+    openSheet(`<h4>還沒有設定我的電子名片</h4><p>先把自己的名片拍進名片夾，打開它，按「設為我的電子名片」。之後在這裡就能顯示 QR code，讓對方一掃就存進通訊錄。</p>
+      <div class="opts"><button class="btn solid wide" id="meScan">拍我自己的名片</button><button class="btn wide" id="meLater">稍後</button></div>`, s => {
+      s.querySelector("#meLater").onclick = closeSheet;
+      s.querySelector("#meScan").onclick = () => { closeSheet(); takePhoto("front", true); };
+    });
+    return;
+  }
+  const text = await vcard([me], false);
+  const qr = qrcode(0, "M"); qr.addData(text, "Byte"); qr.make();
+  const n = qr.getModuleCount(), cell = Math.max(4, Math.floor(1000 / (n + 8))), size = (n + 8) * cell;
+  const cv = $("#qrCv"); cv.width = cv.height = size;
+  const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, size, size); g.fillStyle = "#000";
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect((c + 4) * cell, (r + 4) * cell, cell, cell);
+  $("#qrName").textContent = displayName(me);
+  $("#qrSub").textContent = [me.title, me.company].filter(Boolean).join("・");
+  $("#myqr").hidden = false; document.body.classList.add("cropping");   // messages at the top, off the code
+}
+$("#myqrClose").onclick = () => { $("#myqr").hidden = true; document.body.classList.remove("cropping"); };
+$("#qrShare").onclick = async () => {
+  const blob = await new Promise(r => $("#qrCv").toBlob(r, "image/png"));
+  await shareFile(blob, `${$("#qrName").textContent}-電子名片.png`, "image/png");
+};
 $("#dDel").onclick = async () => {
   const c = current;
   if (!confirm(`刪除「${displayName(c)}」？`)) return;
@@ -685,6 +773,7 @@ function openEdit(card, autoCam = false) {
   $("#eTitle").textContent = card ? "編輯名片" : "新增名片";
   ALL_FIELDS.forEach(k => { if (f.elements[k]) f.elements[k].value = draft[k] || ""; });
   $$("#form .f").forEach(x => x.classList.remove("changed"));
+  showUnsure(card?.unsure || {});      // doubtful characters from recognition stay marked until checked
   $("#coNames").innerHTML = [...companies.values()].filter(g => g.key).map(g => `<option value="${esc(g.name)}">`).join("");
   setStatus(card ? "可以重拍或補拍背面；按「重新辨識」會重新讀取照片" : "拍下名片正面（有背面也可以拍），會自動裁切並辨識文字");
   $("#ocrRun").hidden = !(card && (card.hasFront || card.hasBack));
@@ -699,6 +788,87 @@ function openEdit(card, autoCam = false) {
   if (autoCam) { pendingSide = "front"; $("#fCam").click(); }
 }
 
+/* ---------- taking photos: live camera (or the system camera when it can't be used) ---------- */
+// From the 拍名片 button (fromFab) or a photo slot in the editor. Batch mode only from the button.
+async function takePhoto(side, fromFab) {
+  pendingSide = side;
+  if (!Camera.supported()) { if (fromFab) openEdit(null); $("#fCam").click(); return; }
+  if (fromFab) openEdit(null);
+  const r = await Camera.open({ onShot: fromFab ? batchShot : null, inputs: { lib: $("#fLib"), multi: $("#fMulti"), sys: $("#fCam") } });
+  if (r.canvas) { await applyCrop(side, r.canvas, r.quad); recognize(); return; }
+  if (r.count) { if (fromFab) back(); setTimeout(() => finishBatch(r.count), 350); return; }
+  // cancelled from the button with nothing taken: leave the empty editor again
+  if (fromFab && !r.library && !r.fallback && !slots?.front.blob) back();
+}
+
+/* ---------- exhibition mode: cards are saved at once and recognised one by one in the background ---------- */
+const batchQ = [];
+let batchBusy = false, batchSession = [];
+async function batchShot(src, quad) {
+  const out = IMG.warp(src, orderQuad(quad));
+  const blob = await IMG.encode(out);
+  const c = { id: uid(), createdAt: Date.now(), metDate: today(), log: [], hasFront: true, thumb: IMG.thumb(out), pending: true, review: true };
+  await DB.putPhoto(c.id + ":front", blob);
+  await saveCard(c);
+  batchSession.push(c.id); batchQ.push(c.id);
+  refreshAll(); runBatch();
+}
+async function runBatch() {
+  if (batchBusy) return;
+  batchBusy = true; batchPill();
+  try {
+    while (batchQ.length) {
+      const id = batchQ.shift(), c = cards.find(x => x.id === id);
+      if (!c || !c.pending) continue;
+      try {
+        const blob = await DB.getPhoto(id + ":front");
+        const { result, engine } = await runEngines([blob], async () => [await IMG.loadToCanvas(blob)]);
+        for (const k of FIELD_KEYS) if (result.fields[k] && !c[k]) c[k] = result.fields[k];
+        c.unsure = result.unsure || {}; c.engine = engine;
+        const dup = findDuplicate(c); if (dup) c.dupOf = dup.id;
+      } catch (e) { console.error(e); c.ocrFailed = true; }
+      c.pending = false;
+      await saveCard(c); refreshAll(); batchPill();
+    }
+  } finally { batchBusy = false; batchPill(); }
+}
+function batchPill() {
+  const n = batchQ.length + (batchBusy ? 1 : 0), el = $("#batchPill");
+  el.hidden = !batchBusy;
+  el.innerHTML = `<span class="spin"></span>背景辨識中，還有 ${n} 張`;
+}
+// Album: several photos at once → straight into the batch
+$("#fMulti").onchange = async e => {
+  const files = [...e.target.files]; e.target.value = "";
+  if (!files.length) return;
+  if (stack.length && stack[stack.length - 1].id === "pEdit" && !slots?.front.blob) back();
+  toast(`匯入 ${files.length} 張照片…`);
+  for (const f of files) {
+    try {
+      const src = await IMG.loadToCanvas(f);
+      await batchShot(src, IMG.detectQuad(src) || IMG.insetQuad(src.width, src.height, 0));
+    } catch (err) { console.error(err); }
+  }
+  finishBatch(files.length);
+};
+// after a batch: set where these cards were collected, in one go
+function finishBatch(n) {
+  const ids = batchSession.slice(); batchSession = [];
+  if (!ids.length) return;
+  openSheet(`<h4>已加入 ${ids.length} 張名片</h4><p>正在背景辨識，完成後會標示「待核對」。這批名片是在哪裡拿到的？（可略過）</p>
+    <div class="opts"><input id="bMet" class="sheet-input" placeholder="例如：2026 台北國際電子展" enterkeyhint="done">
+    <button class="btn solid wide" id="bOk">套用到這 ${ids.length} 張</button><button class="btn wide" id="bSkip">略過</button></div>`, s => {
+    s.querySelector("#bSkip").onclick = closeSheet;
+    s.querySelector("#bOk").onclick = async () => {
+      const v = s.querySelector("#bMet").value.trim(); closeSheet();
+      if (!v) return;
+      for (const id of ids) { const c = cards.find(x => x.id === id); if (c && !c.metAt) { c.metAt = v; await saveCard(c); } }
+      refreshAll(); toast("已套用");
+    };
+  });
+  void n;
+}
+
 function renderShots() {
   $("#shots").innerHTML = ["front", "back"].map(side => {
     const s = slots[side], lbl = side === "front" ? "正面" : "背面（選填）";
@@ -711,7 +881,7 @@ let pendingSide = "front";
 $("#shots").onclick = async e => {
   const b = e.target.closest("[data-op]"); if (!b) return;
   const side = b.dataset.side, op = b.dataset.op;
-  if (op === "cam") { pendingSide = side; $("#fCam").click(); }
+  if (op === "cam") takePhoto(side, false);
   else if (op === "lib") { pendingSide = side; $("#fLib").click(); }
   else if (op === "rm") { slots[side] = { removed: true }; renderShots(); }
   else if (op === "crop") {
@@ -763,44 +933,42 @@ function setStatus(msg, kind = "") {
   if (kind !== "busy") $("#ocrProg").hidden = true;
 }
 
+/**
+ * Recognise card photos with the best engine available: Claude (if a key is set) → PaddleOCR on the
+ * phone → Tesseract. Used by the editor and by the background batch queue.
+ */
+async function runEngines(blobs, getCanvases, onStatus = () => {}, onProgress = () => {}) {
+  const key = ls.get("cards-ai-key");
+  if (key) {
+    try { return { result: await aiExtract(blobs, key, onStatus), engine: "ai" }; }
+    catch (e) { console.error(e); onStatus(explainAiError(e) + "，改用手機內建辨識…"); await new Promise(r => setTimeout(r, 1200)); }
+  }
+  const canv = await getCanvases();
+  try { return { result: await paddleExtract(canv, onStatus, onProgress), engine: "paddle" }; }
+  catch (e) {
+    // the phone can't run PaddleOCR (very old iOS, out of memory…): fall back to Tesseract
+    console.error(e);
+    if (!navigator.onLine) throw e;
+    onStatus("改用備用辨識引擎…");
+    return { result: await localExtract(canv, onStatus, onProgress), engine: "local" };
+  }
+}
+
 async function recognize() {
   const front = slots.front.blob ? slots.front : null, backS = slots.back.blob ? slots.back : null;
   const used = [front, backS].filter(Boolean);
   if (!used.length) return;
   const run = ++recogRun;
-  const key = ls.get("cards-ai-key");
   $("#ocrRun").hidden = true; $("#linesBox").hidden = true;
-  let result = null, engine = "";
-  if (key) {
-    try {
-      result = await aiExtract(used.map(s => s.blob), key, m => setStatus(m, "busy"));
-      engine = "ai";
-    } catch (e) {
-      console.error(e);
-      setStatus(explainAiError(e) + "，改用手機內建辨識…", "busy");
-      await new Promise(r => setTimeout(r, 1200));
-    }
-  }
-  if (!result) {
-    try {
-      const canv = await Promise.all(used.map(s => s.canvas || IMG.loadToCanvas(s.blob)));
-      const pg = $("#ocrProg"); pg.hidden = false; pg.removeAttribute("value");
-      try {
-        result = await paddleExtract(canv, m => setStatus(m, "busy"), p => (pg.value = p));
-        engine = "paddle";
-      } catch (e) {
-        // Phone can't run the PaddleOCR engine (very old iOS, out of memory…): fall back to Tesseract.
-        console.error(e);
-        if (!navigator.onLine) throw e;
-        setStatus("改用備用辨識引擎…", "busy");
-        result = await localExtract(canv, m => setStatus(m, "busy"), p => (pg.value = p));
-        engine = "local";
-      }
-    } catch (e) {
-      console.error(e);
-      if (run === recogRun) { setStatus(navigator.onLine ? "辨識失敗，請重試或手動輸入" : "第一次使用手機辨識需要網路下載模型", "err"); $("#ocrRun").hidden = false; }
-      return;
-    }
+  let result, engine;
+  try {
+    const pg = $("#ocrProg");
+    ({ result, engine } = await runEngines(used.map(s => s.blob), () => Promise.all(used.map(s => s.canvas || IMG.loadToCanvas(s.blob))),
+      m => setStatus(m, "busy"), p => { pg.hidden = false; pg.value = p; }));
+  } catch (e) {
+    console.error(e);
+    if (run === recogRun) { setStatus(navigator.onLine ? "辨識失敗，請重試或手動輸入" : "第一次使用手機辨識需要網路下載模型", "err"); $("#ocrRun").hidden = false; }
+    return;
   }
   if (run !== recogRun || !slots) return;
   draft.engine = engine;
@@ -810,17 +978,54 @@ async function recognize() {
     const el = f.elements[k]; if (!el) continue;
     if (v && !userEdited.has(k) && el.value !== v) { el.value = v; el.closest(".f").classList.add("changed"); autoFilled.add(k); n++; }
   }
-  renderLines(result.lines);
+  // characters the recogniser was unsure about: shown under the field so they can be checked quickly
+  const unsure = {};
+  for (const [k, low] of Object.entries(result.unsure || {})) if (!userEdited.has(k) && f.elements[k]?.value) unsure[k] = low;
+  draft.unsure = unsure;                 // { field: [character indexes] | "all" }, kept with the card
+  showUnsure(unsure);
+  renderLines(result.lines, result.lineConf);
   $("#ocrRun").hidden = false;
   $("#ocrEngine").textContent = engine === "ai" ? `AI 辨識（${AI_MODEL}）` : engine === "paddle" ? "手機內建辨識（PaddleOCR，免費、離線）" : "備用辨識引擎（Tesseract）";
-  setStatus(n ? `已自動填入 ${n} 個欄位` : "沒有新的資料可以填入，請檢查照片或手動輸入", n ? "ok" : "");
+  const nu = Object.keys(unsure).length;
+  setStatus(n ? `已自動填入 ${n} 個欄位` + (nu ? `，其中 ${nu} 個有不確定的字（橘色標示）` : "") : "沒有新的資料可以填入，請檢查照片或手動輸入", n ? "ok" : "");
 }
 $("#ocrRun").onclick = () => { userEdited.clear(); recognize(); };
-$("#form").addEventListener("input", e => { if (e.target.name) { userEdited.add(e.target.name); e.target.closest(".f")?.classList.remove("changed"); } });
+$("#form").addEventListener("input", e => {
+  if (!e.target.name) return;
+  userEdited.add(e.target.name);
+  const box = e.target.closest(".f");
+  if (box) { box.classList.remove("changed", "unsure"); const hint = box.querySelector(".unsure-hint"); if (hint) hint.hidden = true; }
+  if (draft?.unsure) delete draft.unsure[e.target.name];
+});
 
-function renderLines(lines) {
+/** Under each field with doubtful characters: the value with those characters highlighted. */
+function showUnsure(unsure) {
+  for (const h of document.querySelectorAll("#form .unsure-hint")) h.hidden = true;
+  for (const b of document.querySelectorAll("#form .f.unsure")) b.classList.remove("unsure");
+  for (const [k, low] of Object.entries(unsure)) {
+    const el = $("#form").elements[k]; if (!el) continue;
+    const box = el.closest(".f"); box.classList.add("unsure");
+    let hint = box.querySelector(".unsure-hint");
+    if (!hint) { hint = document.createElement("span"); hint.className = "unsure-hint"; box.appendChild(hint); }
+    hint.hidden = false;
+    if (low === "all") hint.textContent = "AI 看不太清楚這個欄位，請對照照片確認";
+    else {
+      const set = new Set(low);
+      hint.innerHTML = "請確認：" + [...el.value].map((ch, i) => set.has(i) ? `<b>${esc(ch)}</b>` : esc(ch)).join("");
+    }
+  }
+}
+
+function renderLines(lines, conf) {
   const box = $("#lines");
-  box.innerHTML = (lines || []).map((l, i) => `<button type="button" data-i="${i}">${esc(l)}</button>`).join("");
+  // characters below the confidence threshold are shown in orange
+  const mark = (l, cc) => {
+    if (!cc) return esc(l);
+    let out = "", u = 0;
+    for (const ch of l) { const low = (cc[u] ?? 1) < LOW_CONF && /[\p{L}\p{N}]/u.test(ch); out += low ? `<b>${esc(ch)}</b>` : esc(ch); u += ch.length; }
+    return out;
+  };
+  box.innerHTML = (lines || []).map((l, i) => `<button type="button" data-i="${i}">${mark(l, conf?.[i])}</button>`).join("");
   $("#linesBox").hidden = !(lines && lines.length);
   box.onclick = e => {
     const b = e.target.closest("button"); if (!b) return;
@@ -898,6 +1103,8 @@ async function commitDraft(isNew, merged = false) {
   if (slots.front.changed && slots.front.canvas) draft.thumb = IMG.thumb(slots.front.canvas);
   else if (!draft.hasFront) draft.thumb = slots.back.canvas ? IMG.thumb(slots.back.canvas) : (draft.hasBack ? draft.thumb : "");
   delete draft.needThumb;
+  // saved from the editor = checked by a person
+  draft.review = false; delete draft.dupOf; delete draft.ocrFailed; draft.unsure = {};
   const card = { ...draft };
   await saveCard(card);
   ["front", "back"].forEach(s => slots[s].url && slots[s].changed && URL.revokeObjectURL(slots[s].url));
@@ -1132,7 +1339,7 @@ async function fixThumbs() {
     try { const b = await DB.getPhoto(c.id + ":front"); if (!b) continue; c.thumb = IMG.thumb(await IMG.loadToCanvas(b)); delete c.needThumb; await DB.putCard(strip(c)); } catch {}
   }
 }
-$("#fab").onclick = () => openEdit(null, true);
+$("#fab").onclick = () => takePhoto("front", true);
 
 (async () => {
   applyTheme(ls.get("cards-theme"));
@@ -1144,6 +1351,9 @@ $("#fab").onclick = () => openEdit(null, true);
   cards.forEach(c => { c.log ||= []; });
   buildCompanies(); renderBadge(); renderTab(); showPage("pCards");
   if (cards.some(c => c.needThumb)) fixThumbs().then(refreshAll);
+  // exhibition-mode cards not recognised yet (the app was closed): carry on in the background
+  for (const c of cards) if (c.pending) batchQ.push(c.id);
+  if (batchQ.length) runBatch();
   navigator.storage?.persist?.().catch(() => {});
 })();
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
