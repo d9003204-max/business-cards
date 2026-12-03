@@ -1,6 +1,8 @@
 // Image pipeline: load → find the card's four corners → perspective-correct crop →
 // gentle auto-levels → compress (WebP when the browser can encode it, else JPEG).
 
+import { detectEdges, refine } from "./edges.js?v=1";
+
 const WORK_MAX = 2600;   // longest edge kept in memory while cropping
 // Longest edge of the stored card photo. A 9 cm card at 1400 px is ≈395 dpi: 6pt print stays crisp.
 export const OUT_MAX = 1400;
@@ -40,12 +42,24 @@ export function insetQuad(w, h, f = 0.06) {
 }
 
 /**
- * Find the card in the photo. Works when the card contrasts with what it lies on:
- * Otsu-threshold a small grey copy, take the class that dominates the centre,
- * flood-fill from the centre, then use the extreme points of that region as corners.
- * Returns null when the result does not look like a card.
+ * Find the card in the photo: edge/line based detector first (js/edges.js), then the older
+ * colour-region method as a fallback, snapped to the exact boundary. Returns null if neither works.
  */
 export function detectQuad(src) {
+  try {
+    const q = detectEdges(src);
+    if (q) return q;
+  } catch (e) { console.error(e); }
+  const r = regionQuad(src);
+  if (!r) return null;
+  try { return refine(src, r, Math.max(src.width, src.height) / 360); } catch { return r; }
+}
+
+/**
+ * Fallback: Otsu-threshold a small grey copy, take the class that dominates the centre,
+ * flood-fill from the centre, then use the extreme points of that region as corners.
+ */
+function regionQuad(src) {
   const S = 360, k = S / Math.max(src.width, src.height);
   const w = Math.round(src.width * k), h = Math.round(src.height * k);
   const c = canvas(w, h), g = c.getContext("2d", { willReadFrequently: true });
@@ -147,9 +161,71 @@ export function warp(src, quad, maxLong = OUT_MAX) {
     }
     o[j + 3] = 255;
   }
+  cleanCorners(od);
   autoLevels(od);
   og.putImageData(od, 0, 0);
   return out;
+}
+
+/**
+ * Rounded card corners leave small triangles of table colour in a rectangular crop. In each corner, if
+ * the corner pixel is clearly not the card's edge colour, flood-fill that patch (only within a small
+ * square) with the card's edge colour, so no background shows around the saved card.
+ */
+export function cleanCorners(img) {
+  const { width: W, height: H, data: d } = img;
+  const R = Math.max(4, Math.round(Math.min(W, H) * 0.07));
+  const at = (x, y) => (y * W + x) * 4;
+  const dist = (i, c) => Math.hypot(d[i] - c[0], d[i + 1] - c[1], d[i + 2] - c[2]);
+  const median = list => [0, 1, 2].map(k => list.map(c => c[k]).sort((a, b) => a - b)[list.length >> 1]);
+  for (const [cx, cy, sx, sy] of [[0, 0, 1, 1], [W - 1, 0, -1, 1], [W - 1, H - 1, -1, -1], [0, H - 1, 1, -1]]) {
+    // card colour just inside each of the two edges next to this corner (R..1.5R away from it),
+    // kept separate: one edge may run through a coloured band, the other through white paper
+    const ea = [], eb = [];
+    for (let t = R; t <= Math.round(R * 1.5); t++) {
+      let i = at(cx + sx * t, cy + sy * 3); ea.push([d[i], d[i + 1], d[i + 2]]);
+      i = at(cx + sx * 3, cy + sy * t); eb.push([d[i], d[i + 1], d[i + 2]]);
+    }
+    const cards = [median(ea), median(eb)];
+    const cornerPix = [];
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 3; x++) { const i = at(cx + sx * x, cy + sy * y); cornerPix.push([d[i], d[i + 1], d[i + 2]]); }
+    const bg = median(cornerPix);
+    const cd = c => Math.hypot(bg[0] - c[0], bg[1] - c[1], bg[2] - c[2]);
+    if (Math.min(cd(cards[0]), cd(cards[1])) < 30) continue;   // corner already looks like the card
+    const distCard = i => Math.min(dist(i, cards[0]), dist(i, cards[1]));
+    // flood fill from the corner over pixels closer to the table colour than to the card colour
+    // seed from any of the pixels nearest the corner (the very corner can be blurred toward the card)
+    const seen = new Uint8Array(R * R), stack = [], fill = [];
+    for (let v = 0; v < 4; v++) for (let u = 0; u < 4; u++) { seen[v * R + u] = 1; stack.push([u, v]); }
+    while (stack.length) {
+      const [u, v] = stack.pop(), i = at(cx + sx * u, cy + sy * v);
+      if (dist(i, bg) > distCard(i)) continue;
+      fill.push([u, v]);
+      for (const [du, dv] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+        const nu = u + du, nv = v + dv;
+        // a rounded corner's gap lies right at the tip: stay inside the corner triangle
+        if (nu < 0 || nv < 0 || nu + nv > R || seen[nv * R + nu]) continue;
+        seen[nv * R + nu] = 1; stack.push([nu, nv]);
+      }
+    }
+    if (fill.length > R * R * 0.5) continue;         // not a small corner patch: leave it alone
+    // paint the patch plus a 1-px fringe (blended edge pixels) with the card colour
+    const mask = new Uint8Array(R * R);
+    for (const [u, v] of fill) for (let dv = -1; dv <= 1; dv++) for (let du = -1; du <= 1; du++) {
+      const nu = u + du, nv = v + dv; if (nu >= 0 && nv >= 0 && nu < R && nv < R) mask[nv * R + nu] = 1;
+    }
+    // Fill by copying the card pixel diagonally inward (process from the inner end outward), so a
+    // coloured band or a white border simply continues into the corner.
+    const order = [];
+    for (let v = 0; v < R; v++) for (let u = 0; u < R; u++) if (mask[v * R + u]) order.push([u, v]);
+    order.sort((p, q) => (q[0] + q[1]) - (p[0] + p[1]));
+    for (const [u, v] of order) {
+      let k = 1;
+      while (u + k < R && v + k < R && mask[(v + k) * R + u + k]) k++;
+      const s = at(cx + sx * Math.min(W - 1, u + k), cy + sy * Math.min(H - 1, v + k)), i = at(cx + sx * u, cy + sy * v);
+      d[i] = d[s]; d[i + 1] = d[s + 1]; d[i + 2] = d[s + 2];
+    }
+  }
 }
 
 /** Stretch brightness so the 0.5% darkest → black and 0.5% brightest → white (same factor on R,G,B: no colour cast). */

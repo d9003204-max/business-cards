@@ -1,0 +1,443 @@
+// Find a business card's four edges in a photo.
+//
+// 1. On a ~512 px copy: blur, colour gradient (strongest of R/G/B, so a navy card on a blue mat
+//    still has an edge), Canny-style thin edges.
+// 2. Hough transform → straight-line candidates.
+// 3. Every quadrilateral made of two roughly-opposite line pairs is scored by how much of its
+//    four sides is covered by real edge pixels running in the same direction. A card's outline is
+//    long and continuous; text lines, patterns and wood grain are not, so the card wins.
+// 4. Each side is then snapped to the exact boundary on the full-resolution photo (robust line
+//    fit through the strongest colour step across the side), and the corners are the
+//    intersections of those lines — rounded corners don't pull them inward.
+// Returns 4 points [tl, tr, br, bl] in source pixels, or null.
+
+const S = 512;
+
+function gauss(src, w, h) {            // separable [1 4 6 4 1]/16
+  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let k = -2; k <= 2; k++) s += src[y * w + Math.min(w - 1, Math.max(0, x + k))] * [1, 4, 6, 4, 1][k + 2];
+    tmp[y * w + x] = s / 16;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let k = -2; k <= 2; k++) s += tmp[Math.min(h - 1, Math.max(0, y + k)) * w + x] * [1, 4, 6, 4, 1][k + 2];
+    out[y * w + x] = s / 16;
+  }
+  return out;
+}
+
+/** Thin edge map: dir[i] = gradient direction 0..179 (degrees) for edge pixels, 255 otherwise. */
+function edgeMap(rgba, w, h, sensitive = false) {
+  const ch = [0, 1, 2].map(c => { const a = new Float32Array(w * h); for (let i = 0; i < w * h; i++) a[i] = rgba[i * 4 + c]; return gauss(a, w, h); });
+  const mag = new Float32Array(w * h), gxA = new Float32Array(w * h), gyA = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x; let best = -1, bx = 0, by = 0;
+    for (const a of ch) {
+      const gx = (a[i - w + 1] + 2 * a[i + 1] + a[i + w + 1]) - (a[i - w - 1] + 2 * a[i - 1] + a[i + w - 1]);
+      const gy = (a[i + w - 1] + 2 * a[i + w] + a[i + w + 1]) - (a[i - w - 1] + 2 * a[i - w] + a[i - w + 1]);
+      const m = gx * gx + gy * gy;
+      if (m > best) { best = m; bx = gx; by = gy; }
+    }
+    mag[i] = Math.sqrt(best); gxA[i] = bx; gyA[i] = by;
+  }
+  // non-maximum suppression along the gradient
+  const nms = new Float32Array(w * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x, m = mag[i]; if (m < 2) continue;
+    const ang = Math.atan2(gyA[i], gxA[i]);
+    const dx = Math.round(Math.cos(ang)), dy = Math.round(Math.sin(ang));
+    if (m >= mag[i + dy * w + dx] && m >= mag[i - dy * w - dx]) nms[i] = m;
+  }
+  // adaptive hysteresis thresholds (low enough for a white card on white paper)
+  const vals = []; for (let i = 0; i < nms.length; i += 3) if (nms[i] > 0) vals.push(nms[i]);
+  vals.sort((a, b) => a - b);
+  // second pass for very low-contrast photos (black card on a black desk): accept much fainter edges
+  const hi = sensitive ? Math.max(3, (vals[Math.floor(vals.length * 0.5)] || 3)) : Math.max(10, vals[Math.floor(vals.length * 0.8)] || 10);
+  const lo = Math.max(sensitive ? 2 : 5, hi * 0.35);
+  const dir = new Uint8Array(w * h).fill(255), stack = [];
+  for (let i = 0; i < nms.length; i++) if (nms[i] >= hi && dir[i] === 255) {
+    dir[i] = 0; stack.push(i);
+    while (stack.length) {
+      const j = stack.pop();
+      let a = Math.atan2(gyA[j], gxA[j]) * 180 / Math.PI; if (a < 0) a += 180; dir[j] = Math.round(a) % 180;
+      const x = j % w, y = (j / w) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const n = (y + dy) * w + (x + dx);
+        if (n >= 0 && n < nms.length && dir[n] === 255 && nms[n] >= lo) { dir[n] = 0; stack.push(n); }
+      }
+    }
+  }
+  // weight per edge pixel: strong boundaries (card vs table) count more than faint texture
+  const wt = new Float32Array(w * h);
+  for (let i = 0; i < wt.length; i++) if (dir[i] !== 255) wt[i] = Math.min(1, 0.25 + nms[i] / (3 * hi));
+  dir.wt = wt;
+  return dir;
+}
+
+/** Hough lines (x·cosθ + y·sinθ = ρ). Each edge pixel votes only near its own gradient direction. */
+function houghLines(dir, w, h, maxLines = 44, perBucket = 8) {
+  const diag = Math.ceil(Math.hypot(w, h)), R = 2 * diag + 1, acc = new Float32Array(180 * R);
+  const cos = new Float32Array(180), sin = new Float32Array(180);
+  for (let t = 0; t < 180; t++) { cos[t] = Math.cos(t * Math.PI / 180); sin[t] = Math.sin(t * Math.PI / 180); }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const d = dir[y * w + x]; if (d === 255) continue;
+    for (let o = -6; o <= 6; o++) {
+      const t = (d + o + 180) % 180;
+      const r = Math.round(x * cos[t] + y * sin[t]) + diag;
+      acc[t * R + r] += dir.wt[y * w + x];
+    }
+  }
+  const peaks = [];
+  const minVotes = Math.min(w, h) * 0.08;
+  for (let t = 0; t < 180; t++) for (let r = 1; r < R - 1; r++) {
+    const v = acc[t * R + r]; if (v < minVotes) continue;
+    let isMax = true;
+    for (let dt = -2; dt <= 2 && isMax; dt++) for (let dr = -3; dr <= 3; dr++) {
+      if (!dt && !dr) continue;
+      const tt = (t + dt + 180) % 180, rr = dt + t < 0 || dt + t >= 180 ? R - 1 - (r + dr) : r + dr;
+      if (rr < 0 || rr >= R) continue;
+      if (acc[tt * R + rr] > v) { isMax = false; break; }
+    }
+    if (isMax) peaks.push({ t, rho: r - diag, v });
+  }
+  peaks.sort((a, b) => b.v - a.v);
+  // drop near-duplicates
+  const out = [];
+  for (const p of peaks) {
+    if (out.some(q => angDiff(p.t, q.t) < 4 && Math.abs(signedRho(p, q.t) - q.rho) < 6)) continue;
+    // keep angular diversity: many parallel background lines must not crowd out the card's edges
+    if (out.filter(q => angDiff(p.t, q.t) <= 3).length >= perBucket) continue;
+    out.push(p); if (out.length >= maxLines) break;
+  }
+  return out.map(p => ({ th: p.t * Math.PI / 180, rho: p.rho, deg: p.t }));
+}
+const angDiff = (a, b) => { const d = Math.abs(a - b) % 180; return Math.min(d, 180 - d); };
+// ρ of line p re-expressed at angle t (lines at θ and θ±180 are the same with ρ negated)
+const signedRho = (p, t) => (Math.abs(p.t - t) > 90 ? -p.rho : p.rho);
+
+function intersect(a, b) {
+  const c1 = Math.cos(a.th), s1 = Math.sin(a.th), c2 = Math.cos(b.th), s2 = Math.sin(b.th);
+  const det = c1 * s2 - s1 * c2; if (Math.abs(det) < 1e-6) return null;
+  return [(a.rho * s2 - b.rho * s1) / det, (c1 * b.rho - c2 * a.rho) / det];
+}
+
+function orderPts(q) {
+  const cx = q.reduce((s, p) => s + p[0], 0) / 4, cy = q.reduce((s, p) => s + p[1], 0) / 4;
+  const s = [...q].sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
+  let k = 0; s.forEach((p, i) => { if (p[0] + p[1] < s[k][0] + s[k][1]) k = i; });
+  return [...s.slice(k), ...s.slice(0, k)];
+}
+function polyArea(q) { let a = 0; for (let i = 0; i < 4; i++) { const [x1, y1] = q[i], [x2, y2] = q[(i + 1) % 4]; a += x1 * y2 - x2 * y1; } return Math.abs(a) / 2; }
+function convex(q) {
+  let s = 0;
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = q[i], [bx, by] = q[(i + 1) % 4], [cx, cy] = q[(i + 2) % 4];
+    const c = (bx - ax) * (cy - by) - (by - ay) * (cx - bx);
+    if (!s) s = Math.sign(c); else if (Math.sign(c) !== s) return false;
+  }
+  return true;
+}
+
+/** Fraction of segment a→b backed by edge pixels whose gradient is perpendicular to it. */
+function support(dir, w, h, a, b) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 1) return 0;
+  const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+  let nd = Math.atan2(ux, -uy) * 180 / Math.PI; nd = ((nd % 180) + 180) % 180;  // normal direction
+  let hit = 0, n = 0;
+  for (let s = 0; s <= len; s += 1) {
+    const px = a[0] + ux * s, py = a[1] + uy * s; n++;
+    let ok = false;
+    for (let o = -2; o <= 2 && !ok; o++) {
+      const x = Math.round(px - uy * o), y = Math.round(py + ux * o);
+      if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      const d = dir[y * w + x];
+      if (d !== 255 && angDiff(d, nd) <= 20) ok = true;
+    }
+    if (ok) hit++;
+  }
+  return hit / n;
+}
+
+/** Support of the line a→b continued past both ends (25% of its length each way). */
+function extension(dir, w, h, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const clip = p => [Math.min(w - 1, Math.max(0, p[0])), Math.min(h - 1, Math.max(0, p[1]))];
+  const a0 = [a[0] - dx * 0.04, a[1] - dy * 0.04], a1 = clip([a[0] - dx * 0.29, a[1] - dy * 0.29]);
+  const b0 = [b[0] + dx * 0.04, b[1] + dy * 0.04], b1 = clip([b[0] + dx * 0.29, b[1] + dy * 0.29]);
+  const la = Math.hypot(a1[0] - a0[0], a1[1] - a0[1]), lb = Math.hypot(b1[0] - b0[0], b1[1] - b0[1]);
+  const fa = la > 6 ? support(dir, w, h, a0, a1) : 0, fb = lb > 6 ? support(dir, w, h, b0, b1) : 0;
+  return Math.min(fa, fb);          // both ends must continue: a single crossing edge isn't a pattern
+}
+
+/** Share of points just inside side a→b whose colour is close to the median colour there. */
+function insideConsistency(rgba, w, h, a, b, c) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 1) return 0;
+  let nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
+  const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+  if (nx * (c[0] - mx) + ny * (c[1] - my) < 0) { nx = -nx; ny = -ny; }
+  const cols = [];
+  for (let t = 0.1; t <= 0.9; t += 0.8 / 31) {
+    const x = Math.round(a[0] + (b[0] - a[0]) * t + nx * 4), y = Math.round(a[1] + (b[1] - a[1]) * t + ny * 4);
+    if (x < 0 || y < 0 || x >= w || y >= h) continue;
+    const i = (y * w + x) * 4; cols.push([rgba[i], rgba[i + 1], rgba[i + 2]]);
+  }
+  if (cols.length < 8) return 0;
+  const med = [0, 1, 2].map(k => cols.map(c => c[k]).sort((p, q) => p - q)[cols.length >> 1]);
+  return cols.filter(c => Math.hypot(c[0] - med[0], c[1] - med[1], c[2] - med[2]) < 36).length / cols.length;
+}
+
+/** Share of points along side a→b where the colours 3 px either side of it clearly differ. */
+function crossContrast(rgba, w, h, a, b) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 1) return 0;
+  const nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
+  let n = 0, hit = 0;
+  const px = (x, y) => { const xi = Math.round(x), yi = Math.round(y); if (xi < 0 || yi < 0 || xi >= w || yi >= h) return null; const i = (yi * w + xi) * 4; return [rgba[i], rgba[i + 1], rgba[i + 2]]; };
+  for (let t = 0.08; t <= 0.92; t += 0.84 / 39) {
+    const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+    const p = px(x + nx * 3, y + ny * 3), q = px(x - nx * 3, y - ny * 3);
+    if (!p || !q) continue;
+    n++; if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 18) hit++;
+  }
+  return n ? hit / n : 0;
+}
+
+function inside(q, x, y) {
+  let s = 0;
+  for (let i = 0; i < 4; i++) {
+    const [ax, ay] = q[i], [bx, by] = q[(i + 1) % 4], c = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    if (!s) s = Math.sign(c); else if (Math.sign(c) !== s) return false;
+  }
+  return true;
+}
+
+function medianColor(rgba, w, h, pts) {
+  const cols = [];
+  for (const [x, y] of pts) {
+    const xi = Math.round(x), yi = Math.round(y);
+    if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
+    const i = (yi * w + xi) * 4; cols.push([rgba[i], rgba[i + 1], rgba[i + 2]]);
+  }
+  if (cols.length < 4) return null;
+  return [0, 1, 2].map(k => cols.map(c => c[k]).sort((a, b) => a - b)[cols.length >> 1]);
+}
+/**
+ * Is the strip between the current side and a parallel line further out part of the card?
+ * Compare it with what lies just beyond that line: clearly different → card (a coloured band, a
+ * white edge strip). Same colour, or only a darker shade of it (a shadow) → table: don't expand.
+ */
+function stripIsCard(rgba, w, h, strip, beyond) {
+  const a = medianColor(rgba, w, h, strip), b = medianColor(rgba, w, h, beyond);
+  if (!a || !b) return false;
+  const diff = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const sa = a[0] + a[1] + a[2] + 1, sb = b[0] + b[1] + b[2] + 1;
+  const chroma = Math.hypot(a[0] / sa - b[0] / sb, a[1] / sa - b[1] / sb);
+  const shadow = sa < sb - 6 && chroma < 0.04;   // same hue, a little darker
+  return diff > 14 && !shadow;
+}
+
+/** Try moving each side outward to a parallel line when the strip between them is part of the card. */
+function expandOutward(best, lines, dir, rgba, w, h) {
+  let L = best.lines.slice();       // [a1, b1, a2, b2] in order around the quad
+  const build = ls => { const p = [intersect(ls[0], ls[1]), intersect(ls[1], ls[2]), intersect(ls[2], ls[3]), intersect(ls[3], ls[0])]; return p.some(x => !x) ? null : orderPts(p); };
+  const margin = 0.04 * Math.max(w, h);
+  for (let s = 0; s < 4; s++) {
+    // step outward one parallel line at a time, always comparing against the side accepted so far
+    for (let step = 0; step < 4; step++) {
+      const quad = build(L); if (!quad) break;
+      const cx = quad.reduce((t, p) => t + p[0], 0) / 4, cy = quad.reduce((t, p) => t + p[1], 0) / 4;
+      const cur = L[s];
+      // signed distance from the quad's centre in cur's orientation (θ and θ+180° are the same
+      // direction with ρ negated), so only lines on the SAME side, further out, qualify
+      const sd = l => { const v = cx * Math.cos(l.th) + cy * Math.sin(l.th) - l.rho; return Math.abs(l.deg - cur.deg) > 90 ? -v : v; };
+      const s0 = sd(cur), span = Math.sqrt(polyArea(quad));
+      const out = l => Math.sign(sd(l)) === Math.sign(s0) ? Math.abs(sd(l)) - Math.abs(s0) : -1;
+      const cands = lines.filter(l => l !== cur && angDiff(l.deg, cur.deg) <= 4 && out(l) > 2 && out(l) < span * 0.3)
+        .sort((a, b) => out(a) - out(b));
+      let next = null;
+      for (const cand of cands) {
+        const nl = L.slice(); nl[s] = cand;
+        const q2 = build(nl);
+        if (!q2 || !convex(q2) || q2.some(p => p[0] < -margin || p[1] < -margin || p[0] > w + margin || p[1] > h + margin)) continue;
+        const pa = intersect(nl[(s + 3) % 4], cand), pb = intersect(cand, nl[(s + 1) % 4]);
+        if (!pa || !pb || support(dir, w, h, pa, pb) < 0.55) continue;          // must be a real edge
+        const outDist = p => -Math.sign(s0) * (p[0] * Math.cos(cur.th) + p[1] * Math.sin(cur.th) - cur.rho);
+        if (outDist(pa) < 1 || outDist(pb) < 1) continue;                         // wholly outside, no crossing
+        next = { nl, pa, pb };
+        break;                                                                     // nearest valid line only
+      }
+      if (!next) break;
+      const oa = intersect(L[(s + 3) % 4], cur), ob = intersect(cur, L[(s + 1) % 4]);
+      const ox = -Math.sign(s0) * Math.cos(cur.th), oy = -Math.sign(s0) * Math.sin(cur.th); // outward normal
+      const strip = [], beyond = [];
+      for (let t = 0.15; t <= 0.85; t += 0.05) {
+        const x0 = oa[0] + (ob[0] - oa[0]) * t, y0 = oa[1] + (ob[1] - oa[1]) * t;
+        const x1 = next.pa[0] + (next.pb[0] - next.pa[0]) * t, y1 = next.pa[1] + (next.pb[1] - next.pa[1]) * t;
+        for (const u of [0.3, 0.5, 0.7]) strip.push([x0 + (x1 - x0) * u, y0 + (y1 - y0) * u]);
+        beyond.push([x1 + ox * 4, y1 + oy * 4], [x1 + ox * 7, y1 + oy * 7]);
+      }
+      if (!stripIsCard(rgba, w, h, strip, beyond)) break;   // shadow / table: stop here
+      L = next.nl;                                           // part of the card: expand
+    }
+  }
+  return build(L) || best.quad;
+}
+
+function bestQuad(dir, lines, w, h, rgba) {
+  const minSide = Math.min(w, h) * 0.12, margin = 0.04 * Math.max(w, h);
+  // opposite-side pairs: similar direction, clearly separated
+  const pairs = [];
+  for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length; j++) {
+    if (angDiff(lines[i].deg, lines[j].deg) > 28) continue;
+    pairs.push([lines[i], lines[j]]);
+  }
+  let best = null;
+  for (let p = 0; p < pairs.length; p++) for (let q = p + 1; q < pairs.length; q++) {
+    const [a1, a2] = pairs[p], [b1, b2] = pairs[q];
+    if (angDiff(a1.deg, b1.deg) < 50) continue;            // the two pairs must cross
+    const pts = [intersect(a1, b1), intersect(b1, a2), intersect(a2, b2), intersect(b2, a1)];
+    if (pts.some(x => !x || x[0] < -margin || x[1] < -margin || x[0] > w + margin || x[1] > h + margin)) continue;
+    const quad = orderPts(pts);
+    if (!convex(quad)) continue;
+    const area = polyArea(quad); if (area < w * h * 0.08) continue;
+    const sides = [0, 1, 2, 3].map(i => [quad[i], quad[(i + 1) % 4]]);
+    const lens = sides.map(([u, v]) => Math.hypot(v[0] - u[0], v[1] - u[1]));
+    if (Math.min(...lens) < minSide) continue;
+    const asp = (lens[0] + lens[2]) / (lens[1] + lens[3]);
+    if (asp > 4 || asp < 0.25) continue;
+    const f = sides.map(([u, v]) => support(dir, w, h, u, v));
+    if (Math.min(...f) < 0.3) continue;
+    // long, continuously supported outline wins
+    let score = f.reduce((s, x, i) => s + lens[i] * x * x, 0);
+    // a real card is backed on ALL four sides; one long table/grain line plus partial sides is not
+    score *= Math.min(...f) ** 2;
+    // A card edge stops at the card's corners; lines of a checkerboard, tiles or wood grain keep
+    // going. Penalise sides whose line is still backed by edges beyond both corners.
+    for (const [u, v] of sides) {
+      const ex = extension(dir, w, h, u, v);
+      score *= 1 - 0.7 * ex;
+    }
+    // the card is normally framed around the middle of the photo
+    if (!inside(quad, w / 2, h / 2)) score *= 0.5;
+    // just inside a card edge the colour stays the card's colour; inside a checkerboard/tile line it alternates
+    const cq = quad.reduce((t, p) => [t[0] + p[0] / 4, t[1] + p[1] / 4], [0, 0]);
+    for (const [u, v] of sides) score *= 0.25 + 0.75 * insideConsistency(rgba, w, h, u, v, cq);
+    // a card edge separates two different colours all along; a grain/texture line has table on both sides
+    for (const [u, v] of sides) score *= 0.2 + 0.8 * crossContrast(rgba, w, h, u, v);
+    if (!best || score > best.score) best = { quad, score, f, lines: [a1, b1, a2, b2] };
+  }
+  return best;
+}
+
+/* ---------- full-resolution snapping ---------- */
+function sampler(src) {
+  const g = src.getContext("2d", { willReadFrequently: true });
+  const W = src.width, H = src.height, d = g.getImageData(0, 0, W, H).data;
+  return (x, y, out) => {
+    if (x < 0 || y < 0 || x > W - 1.001 || y > H - 1.001) { out[0] = out[1] = out[2] = -1; return; }
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = (y0 * W + x0) * 4, j = i + W * 4;
+    for (let c = 0; c < 3; c++) {
+      const a = d[i + c] + (d[i + 4 + c] - d[i + c]) * fx, b = d[j + c] + (d[j + 4 + c] - d[j + c]) * fx;
+      out[c] = a + (b - a) * fy;
+    }
+  };
+}
+
+/** Move one side onto the exact boundary: strongest colour step along the normal, robust line fit. */
+function snapSide(get, a, b, radius, inward) {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+  let nx = -uy, ny = ux;                       // normal, flipped to point into the card
+  if (nx * inward[0] + ny * inward[1] < 0) { nx = -nx; ny = -ny; }
+  const pts = [], c0 = [0, 0, 0], c1 = [0, 0, 0];
+  const M = 48;
+  for (let k = 0; k < M; k++) {
+    const t = 0.12 + 0.76 * k / (M - 1);      // stay away from (possibly rounded) corners
+    const px = a[0] + (b[0] - a[0]) * t, py = a[1] + (b[1] - a[1]) * t;
+    let best = 0, bo = 0;
+    for (let o = -radius; o <= radius; o += 0.5) {
+      // colour difference between 1.5 px outside and 1.5 px inside this offset
+      get(px + nx * (o - 1.5), py + ny * (o - 1.5), c0); get(px + nx * (o + 1.5), py + ny * (o + 1.5), c1);
+      if (c0[0] < 0 || c1[0] < 0) continue;
+      const dd = Math.hypot(c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2]);
+      if (dd > best) { best = dd; bo = o; }
+    }
+    if (best > 8) pts.push([px + nx * bo, py + ny * bo, best]);
+  }
+  if (pts.length < M * 0.3) return null;
+  // robust total-least-squares line: fit, drop points far from it, refit
+  let use = pts;
+  for (let it = 0; it < 3; it++) {
+    const L = fitLine(use); if (!L) return null;
+    const res = pts.map(p => Math.abs((p[0] - L.x) * L.nx + (p[1] - L.y) * L.ny));
+    const sorted = [...res].sort((x, y) => x - y), med = sorted[sorted.length >> 1];
+    const keep = pts.filter((_, i) => res[i] <= Math.max(1.5, med * 2.5));
+    if (keep.length < 6) break;
+    use = keep;
+  }
+  const L = fitLine(use); if (!L) return null;
+  // express as θ/ρ
+  return { th: Math.atan2(L.ny, L.nx), rho: L.x * L.nx + L.y * L.ny, n: use.length };
+}
+function fitLine(pts) {
+  let sw = 0, mx = 0, my = 0;
+  for (const p of pts) { sw += p[2]; mx += p[0] * p[2]; my += p[1] * p[2]; }
+  if (!sw) return null; mx /= sw; my /= sw;
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const p of pts) { const dx = p[0] - mx, dy = p[1] - my; sxx += p[2] * dx * dx; syy += p[2] * dy * dy; sxy += p[2] * dx * dy; }
+  const ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);   // direction of the line
+  return { x: mx, y: my, nx: -Math.sin(ang), ny: Math.cos(ang) };
+}
+
+function analyze(src) {
+  const k = S / Math.max(src.width, src.height);
+  const w = Math.round(src.width * k), h = Math.round(src.height * k);
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.imageSmoothingQuality = "high"; g.drawImage(src, 0, 0, w, h);
+  const rgba = g.getImageData(0, 0, w, h).data;
+  let dir = edgeMap(rgba, w, h);
+  let lines = houghLines(dir, w, h);
+  let best = bestQuad(dir, lines, w, h, rgba);
+  if (!best) { dir = edgeMap(rgba, w, h, true); lines = houghLines(dir, w, h); best = bestQuad(dir, lines, w, h, rgba); }
+  const quad = best && expandOutward(best, lines, dir, rgba, w, h);
+  return { k, w, h, dir, lines, best, quad };
+}
+
+export function detectEdges(src) {
+  const a = analyze(src);
+  if (!a.quad) return null;
+  return refine(src, a.quad.map(([x, y]) => [x / a.k, y / a.k]), 1 / a.k);
+}
+
+/** Snap a rough quad (source pixels) onto the exact card boundary. */
+export function refine(src, quad, scale = 4) {
+  const get = sampler(src);
+  const cx = quad.reduce((s, p) => s + p[0], 0) / 4, cy = quad.reduce((s, p) => s + p[1], 0) / 4;
+  const radius = Math.max(8, Math.round(scale * 6)), tol = scale * 8;
+  const lineOf = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); const nx = -(b[1] - a[1]) / l, ny = (b[0] - a[0]) / l; return { th: Math.atan2(ny, nx), rho: a[0] * nx + a[1] * ny }; };
+  const distTo = (L, p) => Math.abs(p[0] * Math.cos(L.th) + p[1] * Math.sin(L.th) - L.rho);
+  // snap each side on its own; a side that can't be snapped keeps its rough line
+  const lines = [];
+  for (let i = 0; i < 4; i++) {
+    const a = quad[i], b = quad[(i + 1) % 4];
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    const L = snapSide(get, a, b, radius, [cx - mx, cy - my]);
+    const okL = L && distTo(L, a) <= tol && distTo(L, b) <= tol;
+    lines.push(okL ? L : lineOf(a, b));
+  }
+  const pts = [0, 1, 2, 3].map(i => intersect(lines[(i + 3) % 4], lines[i]));
+  if (pts.some(p => !p)) return shrink(quad);
+  return shrink(orderPts(pts));
+}
+
+/**
+ * Pull the corners in very slightly (0.2% of the card size, at least 1.5 px) so the blurred pixels where
+ * card and table blend are cut off: no thin rim of table colour around the saved card.
+ */
+function shrink(q) {
+  const cx = q.reduce((s, p) => s + p[0], 0) / 4, cy = q.reduce((s, p) => s + p[1], 0) / 4;
+  const size = Math.sqrt(polyArea(q)), d = Math.max(1.5, size * 0.002);
+  return q.map(([x, y]) => { const dx = cx - x, dy = cy - y, l = Math.hypot(dx, dy) || 1; return [x + dx / l * d * 1.4, y + dy / l * d * 1.4]; });
+}

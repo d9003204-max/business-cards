@@ -3,7 +3,7 @@
 //     needs the user's own Anthropic API key, which never leaves the phone except to api.anthropic.com.
 //  2. On-device Tesseract fallback (free, offline after first use, less accurate).
 import { blobToDataURL } from "./db.js";
-import { forOcr } from "./image.js";
+import { forOcr } from "./image.js?v=5";
 
 export const FIELD_KEYS = ["name", "nameEn", "title", "department", "company", "companyEn",
   "mobile", "phone", "fax", "email", "website", "line", "address", "taxId"];
