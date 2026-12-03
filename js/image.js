@@ -1,7 +1,7 @@
 // Image pipeline: load → find the card's four corners → perspective-correct crop →
 // gentle auto-levels → compress (WebP when the browser can encode it, else JPEG).
 
-import { detectEdges, refine } from "./edges.js?v=3";
+import { detectEdges, refine } from "./edges.js?v=4";
 
 const WORK_MAX = 2600;   // longest edge kept in memory while cropping
 // Longest edge of the stored card photo. A 9 cm card at 1400 px is ≈395 dpi: 6pt print stays crisp.

@@ -515,7 +515,7 @@ function frameQuad(a) {
         const xi = Math.round(x), yi = Math.round(y); if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
         const i = (yi * w + xi) * 4, r = rgba[i], g = rgba[i + 1], bl = rgba[i + 2], sp = r + g + bl + 1; n++;
         const close = Math.hypot(r - med[0], g - med[1], bl - med[2]) < 45;
-        const shade = sp < sm && sp > 0.4 * sm && Math.hypot(r / sp - med[0] / sm, g / sp - med[1] / sm) < 0.03;   // same table in shadow (a shadow darkens, it doesn't blacken)
+        const shade = sp < sm && sp > 0.25 * sm && Math.hypot(r / sp - med[0] / sm, g / sp - med[1] / sm) < 0.03 + 0.12 * (1 - sp / sm);   // same table in shadow (darkens, even deeply, but doesn't blacken; hue gets noisier the darker it is)
         if (close || shade) ok++;
       }
       return { med, tol, uni: n ? ok / n : 0 };
@@ -527,7 +527,7 @@ function frameQuad(a) {
         const d = c.d1 + (c.d2 - c.d1) * t + 3, [x, y] = P(d, len * t), xi = Math.round(x), yi = Math.round(y);
         if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
         const i = (yi * w + xi) * 4, r = rgba[i], g = rgba[i + 1], bl = rgba[i + 2], sp = r + g + bl + 1; n++;
-        const table = Math.hypot(r - med[0], g - med[1], bl - med[2]) < tol || (sp < sm - 6 && sp > 0.4 * sm && Math.hypot(r / sp - med[0] / sm, g / sp - med[1] / sm) < 0.03);
+        const table = Math.hypot(r - med[0], g - med[1], bl - med[2]) < tol || (sp < sm - 6 && sp > 0.25 * sm && Math.hypot(r / sp - med[0] / sm, g / sp - med[1] / sm) < 0.03 + 0.12 * (1 - sp / sm));
         if (!table) not++;
       }
       return n ? not / n : 0;
@@ -610,5 +610,6 @@ function refineLines(src, lines, fixed, scale = 4) {
   if (pts.some(p => !p)) return orderPts(rough);
   return orderPts(pts);
 }
+
 
 
