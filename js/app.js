@@ -1,6 +1,6 @@
 import * as DB from "./db.js";
-import * as IMG from "./image.js?v=7";
-import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine } from "./ocr.js?v=7";
+import * as IMG from "./image.js?v=8";
+import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine } from "./ocr.js?v=8";
 
 /* ============================== helpers ============================== */
 const $ = s => document.querySelector(s);
@@ -915,7 +915,7 @@ function openCrop(src0, quad0, side) {
     const ov = $("#crop"), stage = $("#stage"), cv = $("#cropCv"), poly = $("#cropPoly");
     const handles = $$("#crop .h"), loupe = $("#loupe"), lcv = $("#loupeCv");
     $("#cropTitle").textContent = side === "back" ? "背面・調整裁切" : "正面・調整裁切";
-    ov.hidden = false;
+    ov.hidden = false; document.body.classList.add("cropping");
     let scale = 1, ox = 0, oy = 0;
     const layout = () => {
       const W = stage.clientWidth, H = stage.clientHeight, pad = 24;
@@ -928,35 +928,53 @@ function openCrop(src0, quad0, side) {
       cv.getContext("2d").drawImage(src, 0, 0, cv.width, cv.height);
       draw();
     };
+    // corner handles (data-i) and edge handles at the middle of each side (data-e: 0 top, 1 right, 2 bottom, 3 left)
+    const mid = e => { const a = quad[e], b = quad[(e + 1) % 4]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
     const draw = () => {
       poly.setAttribute("points", quad.map(([x, y]) => `${ox + x * scale},${oy + y * scale}`).join(" "));
-      handles.forEach((h, i) => { h.style.left = ox + quad[i][0] * scale + "px"; h.style.top = oy + quad[i][1] * scale + "px"; });
+      handles.forEach(h => {
+        const [x, y] = h.dataset.e !== undefined ? mid(+h.dataset.e) : quad[+h.dataset.i];
+        h.style.left = ox + x * scale + "px"; h.style.top = oy + y * scale + "px";
+      });
     };
-    const showLoupe = (i) => {
-      const [x, y] = quad[i], g = lcv.getContext("2d"), z = 3 / Math.max(scale, 0.0001) * scale; // 3x the on-screen size
-      const sw = 110 / (scale * 3);
+    const showLoupe = ([x, y]) => {
+      const g = lcv.getContext("2d"), sw = 110 / (scale * 3);       // 3x the on-screen size
       g.fillStyle = "#000"; g.fillRect(0, 0, 110, 110);
       g.drawImage(src, x - sw / 2, y - sw / 2, sw, sw, 0, 0, 110, 110);
       g.strokeStyle = "#ff9b6b"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(55, 40); g.lineTo(55, 70); g.moveTo(40, 55); g.lineTo(70, 55); g.stroke();
       const px = ox + x * scale, py = oy + y * scale;
       loupe.style.left = Math.min(Math.max(px - 55, 4), stage.clientWidth - 114) + "px";
       loupe.style.top = (py - 150 < 4 ? py + 40 : py - 150) + "px";
-      loupe.hidden = false; void z;
+      loupe.hidden = false;
     };
-    let drag = -1, start = null;
+    const clampPt = ([x, y]) => [Math.min(Math.max(x, 0), src.width), Math.min(Math.max(y, 0), src.height)];
+    let drag = null, start = null;
     const onDown = e => {
-      drag = +e.currentTarget.dataset.i; e.currentTarget.setPointerCapture(e.pointerId);
-      start = { x: e.clientX, y: e.clientY, q: [...quad[drag]] }; showLoupe(drag); e.preventDefault();
+      const h = e.currentTarget;
+      drag = h.dataset.e !== undefined ? { edge: +h.dataset.e } : { corner: +h.dataset.i };
+      try { h.setPointerCapture(e.pointerId); } catch {}
+      start = { x: e.clientX, y: e.clientY, q: quad.map(p => [...p]) };
+      showLoupe(drag.edge !== undefined ? mid(drag.edge) : quad[drag.corner]); e.preventDefault();
     };
     const onMove = e => {
-      if (drag < 0) return;
-      const nx = start.q[0] + (e.clientX - start.x) / scale, ny = start.q[1] + (e.clientY - start.y) / scale;
-      quad[drag] = [Math.min(Math.max(nx, 0), src.width), Math.min(Math.max(ny, 0), src.height)];
-      draw(); showLoupe(drag);
+      if (!drag) return;
+      const dx = (e.clientX - start.x) / scale, dy = (e.clientY - start.y) / scale;
+      if (drag.corner !== undefined) {
+        const p = start.q[drag.corner];
+        quad[drag.corner] = clampPt([p[0] + dx, p[1] + dy]);
+        draw(); showLoupe(quad[drag.corner]);
+      } else {
+        // move the whole side straight in or out (perpendicular to it), both of its corners together
+        const i = drag.edge, j = (i + 1) % 4, a = start.q[i], b = start.q[j];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
+        const d = dx * nx + dy * ny;
+        quad[i] = clampPt([a[0] + nx * d, a[1] + ny * d]); quad[j] = clampPt([b[0] + nx * d, b[1] + ny * d]);
+        draw(); showLoupe(mid(i));
+      }
     };
-    const onUp = () => { drag = -1; loupe.hidden = true; };
+    const onUp = () => { drag = null; loupe.hidden = true; };
     handles.forEach(h => { h.onpointerdown = onDown; h.onpointermove = onMove; h.onpointerup = h.onpointercancel = onUp; });
-    const finish = r => { ov.hidden = true; window.removeEventListener("resize", layout); resolve(r); };
+    const finish = r => { ov.hidden = true; document.body.classList.remove("cropping"); window.removeEventListener("resize", layout); resolve(r); };
     $("#cropCancel").onclick = () => finish(null);
     $("#cropDone").onclick = () => finish({ src, quad });
     $("#cropRot").onclick = () => { src = IMG.rotate90(src); quad = IMG.detectQuad(src) || IMG.insetQuad(src.width, src.height); layout(); };

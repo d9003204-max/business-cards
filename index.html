@@ -13,7 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="名片夾">
-<link rel="stylesheet" href="css/app.css?v=5">
+<link rel="stylesheet" href="css/app.css?v=6">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -126,7 +126,7 @@
       <ol><li>用 Safari 開啟本頁</li><li>點下方「分享」按鈕</li><li>選「加入主畫面」</li></ol>
       名片與照片只存在這支手機，不會上傳到任何伺服器。換手機或刪除 App 前，請先匯出完整備份到「檔案」或 iCloud Drive。
     </div>
-    <p class="foot">名片夾 2.5</p>
+    <p class="foot">名片夾 2.6</p>
   </div>
 </section>
 
@@ -239,10 +239,11 @@
 
 <div class="overlay crop" id="crop" hidden>
   <header><button class="tbtn" id="cropCancel">取消</button><strong id="cropTitle">調整裁切</strong><button class="tbtn bold" id="cropDone">完成</button></header>
-  <div class="tip">拖曳四個角對準名片邊緣，完成後會自動拉正</div>
+  <div class="tip">拖曳四個角或邊上的小圓點對準名片邊緣，完成後會自動拉正</div>
   <div class="stage" id="stage">
     <canvas id="cropCv"></canvas>
     <svg id="cropSvg"><polygon id="cropPoly" fill="rgba(212,98,47,.12)" stroke="#ff9b6b" stroke-width="2"/></svg>
+    <div class="h e" data-e="0"></div><div class="h e" data-e="1"></div><div class="h e" data-e="2"></div><div class="h e" data-e="3"></div>
     <div class="h" data-i="0"></div><div class="h" data-i="1"></div><div class="h" data-i="2"></div><div class="h" data-i="3"></div>
     <div class="loupe" id="loupe" hidden><canvas id="loupeCv" width="110" height="110"></canvas></div>
   </div>
@@ -263,6 +264,6 @@
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script type="module" src="js/app.js?v=7"></script>
+<script type="module" src="js/app.js?v=8"></script>
 </body>
 </html>
