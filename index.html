@@ -2,7 +2,7 @@
 <html lang="zh-Hant-TW">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#1f4e5f">
 <meta name="description" content="拍照精準辨識、依公司自動歸類的名片管理 App，資料只存在你的手機裡。">
 <link rel="manifest" href="manifest.webmanifest">
@@ -13,7 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="名片夾">
-<link rel="stylesheet" href="css/app.css?v=4">
+<link rel="stylesheet" href="css/app.css?v=5">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -126,7 +126,7 @@
       <ol><li>用 Safari 開啟本頁</li><li>點下方「分享」按鈕</li><li>選「加入主畫面」</li></ol>
       名片與照片只存在這支手機，不會上傳到任何伺服器。換手機或刪除 App 前，請先匯出完整備份到「檔案」或 iCloud Drive。
     </div>
-    <p class="foot">名片夾 2.3</p>
+    <p class="foot">名片夾 2.4</p>
   </div>
 </section>
 
@@ -253,7 +253,7 @@
   </footer>
 </div>
 
-<div class="overlay zoom" id="zoom" hidden><img id="zoomImg" alt="名片照片"><button class="close" aria-label="關閉">✕</button></div>
+<div class="overlay zoom" id="zoom" hidden><img id="zoomImg" alt="名片照片"><button class="close" id="zoomClose" aria-label="關閉">✕</button><button class="zreset" id="zoomReset" hidden>還原大小</button><div class="zhint" id="zoomHint">兩指放大縮小・點兩下切換・往下滑關閉</div></div>
 <div class="scrim" id="scrim" hidden></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" hidden></div>
 <div class="overlay lock" id="lock" hidden>
@@ -263,6 +263,6 @@
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script type="module" src="js/app.js?v=5"></script>
+<script type="module" src="js/app.js?v=6"></script>
 </body>
 </html>
