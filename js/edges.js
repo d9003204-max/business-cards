@@ -189,7 +189,7 @@ function insideConsistency(rgba, w, h, a, b, c) {
 }
 
 /** Share of points along side a→b where the colours 3 px either side of it clearly differ. */
-function crossContrast(rgba, w, h, a, b) {
+function crossContrast(rgba, w, h, a, b, thr = 18) {
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]); if (len < 1) return 0;
   const nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
   let n = 0, hit = 0;
@@ -198,7 +198,7 @@ function crossContrast(rgba, w, h, a, b) {
     const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
     const p = px(x + nx * 3, y + ny * 3), q = px(x - nx * 3, y - ny * 3);
     if (!p || !q) continue;
-    n++; if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 18) hit++;
+    n++; if (Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > thr) hit++;
   }
   return n ? hit / n : 0;
 }
@@ -300,7 +300,7 @@ function bestQuad(dir, lines, w, h, rgba) {
     if (pts.some(x => !x || x[0] < -margin || x[1] < -margin || x[0] > w + margin || x[1] > h + margin)) continue;
     const quad = orderPts(pts);
     if (!convex(quad)) continue;
-    const area = polyArea(quad); if (area < w * h * 0.08) continue;
+    const area = polyArea(quad); if (area < w * h * 0.12) continue;
     const sides = [0, 1, 2, 3].map(i => [quad[i], quad[(i + 1) % 4]]);
     const lens = sides.map(([u, v]) => Math.hypot(v[0] - u[0], v[1] - u[1]));
     if (Math.min(...lens) < minSide) continue;
@@ -402,42 +402,156 @@ function analyze(src) {
   let best = bestQuad(dir, lines, w, h, rgba);
   if (!best) { dir = edgeMap(rgba, w, h, true); lines = houghLines(dir, w, h); best = bestQuad(dir, lines, w, h, rgba); }
   const quad = best && expandOutward(best, lines, dir, rgba, w, h);
-  return { k, w, h, dir, lines, best, quad };
+  return { k, w, h, rgba, dir, lines, best, quad };
 }
 
 export function detectEdges(src) {
   const a = analyze(src);
-  if (!a.quad) return null;
-  return refine(src, a.quad.map(([x, y]) => [x / a.k, y / a.k]), 1 / a.k);
+  const { w, h, rgba, k } = a;
+  const toSrc = q => q.map(([x, y]) => [x / k, y / k]);
+  let normal = null;
+  if (a.quad) {
+    const sides = [0, 1, 2, 3].map(i => [a.quad[i], a.quad[(i + 1) % 4]]);
+    const cc = sides.map(([u, v]) => crossContrast(rgba, w, h, u, v));
+    const touch = sides.filter(([u, v]) => nearBorder(u, v, w, h)).length;
+    // clear colour change across the sides, or (low-contrast photos) at least the area outside differs from
+    // the card just inside its edges; a text block inside an already-cropped card has paper on both sides
+    const good = (cc.reduce((s, x) => s + x, 0) / 4 >= 0.55 && Math.min(...cc) >= 0.3) || ringDiffers(rgba, w, h, a.quad);
+    // the usual case: a card lying on a table, background visible all round
+    // A camera photo (4:3) is never an already-cropped card, so a low-contrast card on a dark desk is still accepted.
+    const camera = Math.abs(Math.max(w, h) / Math.min(w, h) - 4 / 3) < 0.06;
+    if ((good || camera) && touch === 0) return refine(src, toSrc(a.quad), 1 / k);
+    normal = { quad: a.quad, good };
+  }
+  // The card fills (part of) the frame: an already-cropped photo being cropped again, or a close-up.
+  // Use the photo's own border as the card edge, trimming only real strips of table.
+  const asp = Math.max(w, h) / Math.min(w, h);
+  if (asp >= 1.25 && asp <= 2.4 || normal) {
+    const f = frameQuad(a);
+    if (f) return refineLines(src, f.lines.map(L => ({ th: L.th, rho: L.rho / k })), f.fixed, 1 / k);
+  }
+  return normal ? refine(src, toSrc(normal.quad), 1 / k) : null;
+}
+
+/** Median colour of the ring outside the quad vs. just inside its edges, compared side by side. */
+function ringDiffers(rgba, w, h, q) {
+  const c = q.reduce((t, p) => [t[0] + p[0] / 4, t[1] + p[1] / 4], [0, 0]);
+  let differ = 0, n = 0;
+  for (let i = 0; i < 4; i++) {
+    const a = q[i], b = q[(i + 1) % 4];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    if (nx * (c[0] - mx) + ny * (c[1] - my) < 0) { nx = -nx; ny = -ny; }   // inward
+    const inn = [], out = [];
+    for (let t = 0.15; t <= 0.85; t += 0.05) {
+      const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+      inn.push([x + nx * 5, y + ny * 5]);
+      out.push([x - nx * 8, y - ny * 8]);
+    }
+    const ci = medianColor(rgba, w, h, inn), co = medianColor(rgba, w, h, out);
+    if (!ci || !co) continue;
+    n++; if (Math.hypot(ci[0] - co[0], ci[1] - co[1], ci[2] - co[2]) > 7) differ++;
+  }
+  return n === 4 && differ === 4;
+}
+
+const nearBorder = (u, v, w, h, f = 0.025) => {
+  const mx = w * f, my = h * f;
+  return (u[1] < my && v[1] < my) || (u[1] > h - my && v[1] > h - my) || (u[0] < mx && v[0] < mx) || (u[0] > w - mx && v[0] > w - mx);
+};
+
+/**
+ * Start from the photo's four borders; move a border inward only onto a real edge close to it that has
+ * a strip of table outside it. [top, right, bottom, left] lines in analysis pixels + which are borders.
+ */
+function frameQuad(a) {
+  const { w, h, rgba, dir, lines } = a;
+  const R = Math.PI / 180;
+  const border = [{ th: 90 * R, rho: 0, deg: 90 }, { th: 0, rho: w, deg: 0 }, { th: 90 * R, rho: h, deg: 90 }, { th: 0, rho: 0, deg: 0 }];
+  const dims = [h, w, h, w];
+  const cands = [];
+  for (let s = 0; s < 4; s++) {
+    const horiz = s % 2 === 0, dim = dims[s], len = horiz ? w : h;
+    const maxD = Math.floor(dim * 0.08), minD = Math.max(1, dim * 0.004);
+    // Scan every straight line in the zone next to this border (depth at each end, 1 px steps) and keep
+    // the one most completely backed by edges running along it, with a colour change across it.
+    const P = (d, at) => horiz ? [at, s === 0 ? d : h - d] : [s === 3 ? d : w - d, at];
+    let best = null;
+    for (let d1 = Math.ceil(minD); d1 <= maxD; d1++) for (let d2 = Math.ceil(minD); d2 <= maxD; d2++) {
+      if (Math.abs(d1 - d2) > len * 0.07) continue;                  // at most ~4° off the border
+      const pa = P(d1, 0), pb = P(d2, len);
+      const sup = support(dir, w, h, pa, pb);
+      if (sup < 0.6 || (best && sup < best.sup - 0.03)) continue;
+      if (crossContrast(rgba, w, h, pa, pb, 9) < 0.6) continue;
+      const depth = Math.max(d1, d2);
+      // strongest wins; when about equally strong, the one nearer the border (thinnest strip)
+      if (!best || sup > best.sup + 0.03 || depth < best.depth) best = { sup, d1, d2, depth, pa, pb };
+    }
+    if (best) {
+      const [x1, y1] = best.pa, [x2, y2] = best.pb;
+      const th = Math.atan2(x2 - x1, -(y2 - y1));                      // normal of the line through pa, pb
+      best.L = { th, rho: x1 * Math.cos(th) + y1 * Math.sin(th), deg: ((th * 180 / Math.PI) % 180 + 180) % 180 };
+      const pts = [];
+      for (let t = 0.15; t <= 0.85; t += 0.05) {
+        const x = x1 + (x2 - x1) * t, y = y1 + (y2 - y1) * t, dd = (best.d1 + (best.d2 - best.d1) * t) / 2;
+        pts.push(s === 0 ? [x, y - dd] : s === 2 ? [x, y + dd] : s === 3 ? [x - dd, y] : [x + dd, y]);
+      }
+      best.color = medianColor(rgba, w, h, pts);
+      cands[s] = best;
+    }
+  }
+  // Accept strips that share a colour with another side's strip (the same table), or a single very
+  // thin one; a thicker lone strip is more likely a printed band on the card and is kept.
+  const out = border.slice(), fixed = [true, true, true, true];
+  const sim = (x, y) => {                     // same hue = same table (one strip may lie in the card's shadow)
+    if (!x || !y) return false;
+    const sx = x[0] + x[1] + x[2] + 1, sy = y[0] + y[1] + y[2] + 1;
+    return Math.hypot(x[0] / sx - y[0] / sy, x[1] / sx - y[1] / sy) < 0.025 && Math.abs(sx - sy) < 240;
+  };
+  for (let s = 0; s < 4; s++) {
+    const c = cands[s]; if (!c || !c.color) continue;
+    const shared = cands.some((o, j) => j !== s && o && sim(o.color, c.color));
+    if (shared || c.depth <= dims[s] * 0.04) { out[s] = c.L; fixed[s] = false; }
+  }
+  return { lines: out, fixed };
 }
 
 /** Snap a rough quad (source pixels) onto the exact card boundary. */
 export function refine(src, quad, scale = 4) {
-  const get = sampler(src);
-  const cx = quad.reduce((s, p) => s + p[0], 0) / 4, cy = quad.reduce((s, p) => s + p[1], 0) / 4;
-  const radius = Math.max(8, Math.round(scale * 6)), tol = scale * 8;
   const lineOf = (a, b) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]); const nx = -(b[1] - a[1]) / l, ny = (b[0] - a[0]) / l; return { th: Math.atan2(ny, nx), rho: a[0] * nx + a[1] * ny }; };
-  const distTo = (L, p) => Math.abs(p[0] * Math.cos(L.th) + p[1] * Math.sin(L.th) - L.rho);
-  // snap each side on its own; a side that can't be snapped keeps its rough line
-  const lines = [];
-  for (let i = 0; i < 4; i++) {
-    const a = quad[i], b = quad[(i + 1) % 4];
-    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-    const L = snapSide(get, a, b, radius, [cx - mx, cy - my]);
-    const okL = L && distTo(L, a) <= tol && distTo(L, b) <= tol;
-    lines.push(okL ? L : lineOf(a, b));
-  }
-  const pts = [0, 1, 2, 3].map(i => intersect(lines[(i + 3) % 4], lines[i]));
-  if (pts.some(p => !p)) return shrink(quad);
-  return shrink(orderPts(pts));
+  const o = orderPts(quad);
+  return refineLines(src, [0, 1, 2, 3].map(i => lineOf(o[i], o[(i + 1) % 4])), [false, false, false, false], scale);
 }
 
 /**
- * Pull the corners in very slightly (0.2% of the card size, at least 1.5 px) so the blurred pixels where
- * card and table blend are cut off: no thin rim of table colour around the saved card.
+ * lines: 4 side lines in order around the card (source pixels). Sides marked fixed are the photo's
+ * own border: kept exactly (not snapped, not shrunk), so cropping a saved photo again never eats into it.
  */
-function shrink(q) {
-  const cx = q.reduce((s, p) => s + p[0], 0) / 4, cy = q.reduce((s, p) => s + p[1], 0) / 4;
-  const size = Math.sqrt(polyArea(q)), d = Math.max(1.5, size * 0.002);
-  return q.map(([x, y]) => { const dx = cx - x, dy = cy - y, l = Math.hypot(dx, dy) || 1; return [x + dx / l * d * 1.4, y + dy / l * d * 1.4]; });
+function refineLines(src, lines, fixed, scale = 4) {
+  const get = sampler(src);
+  const corners = ls => [0, 1, 2, 3].map(i => intersect(ls[(i + 3) % 4], ls[i]));
+  const rough = corners(lines); if (rough.some(p => !p)) return null;
+  const cx = rough.reduce((s, p) => s + p[0], 0) / 4, cy = rough.reduce((s, p) => s + p[1], 0) / 4;
+  const radius = Math.max(8, Math.round(scale * 6)), tol = scale * 8;
+  const distTo = (L, p) => Math.abs(p[0] * Math.cos(L.th) + p[1] * Math.sin(L.th) - L.rho);
+  const out = lines.map((L, i) => {
+    if (fixed[i]) return L;
+    const a = rough[i], b = rough[(i + 1) % 4];
+    const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    const S2 = snapSide(get, a, b, radius, [cx - mx, cy - my]);
+    return S2 && distTo(S2, a) <= tol && distTo(S2, b) <= tol ? S2 : L;
+  });
+  // Pull non-border sides in very slightly (0.2% of the card size, at least 1.5 px) so the blurred
+  // pixels where card and table blend are cut off: no thin rim of table colour around the card.
+  const area = polyArea(rough), d = Math.max(1.5, Math.sqrt(area) * 0.002);
+  const shrunk = out.map((L, i) => {
+    if (fixed[i]) return L;
+    const v = cx * Math.cos(L.th) + cy * Math.sin(L.th) - L.rho;   // centre side of the line
+    return { th: L.th, rho: L.rho + Math.sign(v) * d };
+  });
+  const pts = corners(shrunk);
+  if (pts.some(p => !p)) return orderPts(rough);
+  return orderPts(pts);
 }
+

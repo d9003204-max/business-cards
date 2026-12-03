@@ -1,6 +1,6 @@
 import * as DB from "./db.js";
-import * as IMG from "./image.js?v=5";
-import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine } from "./ocr.js?v=5";
+import * as IMG from "./image.js?v=6";
+import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine } from "./ocr.js?v=6";
 
 /* ============================== helpers ============================== */
 const $ = s => document.querySelector(s);
@@ -160,7 +160,7 @@ function closeOverlays() {
   let closed = false;
   if (!$("#crop").hidden) { $("#cropCancel").click(); closed = true; }
   if (!$("#sheet").hidden) { closeSheet(); closed = true; }
-  if (!$("#zoom").hidden) { $("#zoom").hidden = true; closed = true; }
+  if (!$("#zoom").hidden) { viewer.close(); closed = true; }
   return closed;
 }
 
@@ -454,9 +454,97 @@ function setAct(sel, href) {
 }
 $("#dPhotos").onclick = async e => {
   const b = e.target.closest("[data-side]"); if (!b) return;
-  $("#zoomImg").src = await photoSrc(current, b.dataset.side); $("#zoom").hidden = false;
+  viewer.open(await photoSrc(current, b.dataset.side));
 };
-$("#zoom").onclick = () => ($("#zoom").hidden = true);
+
+/* ---------- photo viewer: pinch / drag / double-tap, always closable ---------- */
+// The page itself must never zoom (iOS home-screen apps can't zoom back out), so the viewer handles
+// its own gestures on a transformed image instead.
+const viewer = (() => {
+  const ov = $("#zoom"), img = $("#zoomImg"), resetBtn = $("#zoomReset"), hint = $("#zoomHint");
+  let s = 1, tx = 0, ty = 0, pinch = null, start = null, moved = false, lastTap = 0, tapTimer = 0;
+  const pts = new Map();
+  const box = () => ({ bx: img.offsetLeft, by: img.offsetTop, bw: img.offsetWidth, bh: img.offsetHeight, W: ov.clientWidth, H: ov.clientHeight });
+  function clamp() {
+    s = Math.min(6, Math.max(1, s));
+    const { bx, by, bw, bh, W, H } = box();
+    if (bw * s <= W) tx = (W - bw * s) / 2 - bx; else tx = Math.min(-bx, Math.max(W - bx - bw * s, tx));
+    if (bh * s <= H) ty = (H - bh * s) / 2 - by; else ty = Math.min(-by, Math.max(H - by - bh * s, ty));
+  }
+  function apply(anim) {
+    img.style.transition = anim ? "transform .2s ease" : "none";
+    img.style.transform = `translate(${tx}px,${ty}px) scale(${s})`;
+    resetBtn.hidden = s <= 1.01; hint.hidden = s > 1.01;
+  }
+  function zoomAt(ns, px, py) {            // keep the point under (px, py) where it is
+    const { bx, by } = box(), u = (px - bx - tx) / s, v = (py - by - ty) / s;
+    s = Math.min(6, Math.max(1, ns)); tx = px - bx - u * s; ty = py - by - v * s; clamp();
+  }
+  function reset(anim = true) { s = 1; tx = 0; ty = 0; ov.style.background = ""; apply(anim); }
+  function close() { clearTimeout(tapTimer); ov.hidden = true; pts.clear(); reset(false); }
+  function open(src) { img.src = src; ov.hidden = false; reset(false); }
+  const local = e => { const r = ov.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  ov.addEventListener("pointerdown", e => {
+    if (e.target.closest("button")) return;
+    try { ov.setPointerCapture(e.pointerId); } catch {}
+    pts.set(e.pointerId, local(e));
+    if (pts.size === 1) { const [x, y] = local(e); start = { x, y, tx, ty }; moved = false; }
+    if (pts.size === 2) {
+      const [a, b] = [...pts.values()];
+      pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, s, mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2, tx, ty };
+      moved = true;
+    }
+  });
+  ov.addEventListener("pointermove", e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, local(e));
+    if (pts.size >= 2 && pinch) {
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a[0] - b[0], a[1] - b[1]), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      // scale around the pinch midpoint, and follow the midpoint as it moves
+      s = pinch.s; tx = pinch.tx + (mx - pinch.mx); ty = pinch.ty + (my - pinch.my);
+      zoomAt(pinch.s * d / pinch.d, mx, my);
+      apply(false);
+      return;
+    }
+    if (!start) return;
+    const [x, y] = local(e), dx = x - start.x, dy = y - start.y;
+    if (Math.hypot(dx, dy) > 8) moved = true;
+    if (s > 1.01) { tx = start.tx + dx; ty = start.ty + dy; clamp(); apply(false); }
+    else if (dy > 0) {                      // swipe down to close
+      ty = start.ty + dy; img.style.transition = "none"; img.style.transform = `translate(${tx}px,${ty}px)`;
+      ov.style.background = `rgba(0,0,0,${Math.max(0.3, 1 - dy / 400)})`;
+    }
+  });
+  const up = e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (pts.size === 1) { const [x, y] = [...pts.values()][0]; start = { x, y, tx, ty }; pinch = null; return; }
+    if (pts.size) return;
+    pinch = null;
+    const [x, y] = local(e), dy = start ? y - start.y : 0;
+    if (s <= 1.01 && moved && dy > 110) { close(); return; }
+    if (s <= 1.01 && moved) { reset(true); return; }
+    if (!moved) {
+      const now = Date.now();
+      if (now - lastTap < 320) {           // double tap: zoom in here / back to normal
+        clearTimeout(tapTimer); lastTap = 0;
+        if (s > 1.01) reset(true); else { zoomAt(2.5, x, y); apply(true); }
+      } else {
+        lastTap = now;
+        if (s <= 1.01) tapTimer = setTimeout(close, 330);   // single tap at normal size closes
+      }
+    }
+    start = null;
+  };
+  ov.addEventListener("pointerup", up);
+  ov.addEventListener("pointercancel", up);
+  ov.addEventListener("wheel", e => { e.preventDefault(); const [x, y] = local(e); zoomAt(s * (e.deltaY < 0 ? 1.15 : 1 / 1.15), x, y); apply(false); }, { passive: false });
+  $("#zoomClose").onclick = close;
+  resetBtn.onclick = () => reset(true);
+  window.addEventListener("resize", () => { if (!ov.hidden) { clamp(); apply(false); } });
+  return { open, close };
+})();
 $("#dCo").onclick = () => current?._co && openCompany(current._co);
 $("#dEdit").onclick = () => openEdit(current);
 $("#dFav").onclick = async () => { current.fav = !current.fav; await saveCard(current); refreshAll(); toast(current.fav ? "已加入星號" : "已移除星號"); };
@@ -872,7 +960,14 @@ function openCrop(src0, quad0, side) {
     $("#cropCancel").onclick = () => finish(null);
     $("#cropDone").onclick = () => finish({ src, quad });
     $("#cropRot").onclick = () => { src = IMG.rotate90(src); quad = IMG.detectQuad(src) || IMG.insetQuad(src.width, src.height); layout(); };
-    $("#cropAuto").onclick = () => { const q = IMG.detectQuad(src); if (q) { quad = q; draw(); } else toast("偵測不到名片邊緣，請手動拖曳四個角"); };
+    $("#cropAuto").onclick = () => {
+      const q = IMG.detectQuad(src);
+      if (!q) { toast("偵測不到名片邊緣，請手動拖曳四個角"); return; }
+      const full = IMG.insetQuad(src.width, src.height, 0);
+      const same = q.every((p, i) => Math.hypot(p[0] - full[i][0], p[1] - full[i][1]) < Math.max(src.width, src.height) * 0.004);
+      quad = q; draw();
+      toast(same ? "這張已經對齊名片邊緣了" : "已自動對齊名片邊緣");
+    };
     $("#cropFull").onclick = () => { quad = IMG.insetQuad(src.width, src.height, 0); draw(); };
     window.addEventListener("resize", layout);
     requestAnimationFrame(layout);
