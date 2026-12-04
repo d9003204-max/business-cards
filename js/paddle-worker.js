@@ -4,7 +4,8 @@
 // (臺/號/樓/經理/股份…, rare name characters) are recognised directly.
 //
 // Protocol: main thread posts {id, type:"recognize", width, height, data(Uint8ClampedArray RGBA)}
-// and receives {id, type:"progress", stage, loaded, total} … then {id, type:"result", lines:[…]}.
+// and receives {id, type:"progress", stage, loaded, total} … then {id, type:"result", lines:[…], turn}.
+// With orient:true the text direction is checked first; turn = quarter turns clockwise that were applied.
 
 import { S, T } from "./s2t.js?v=1";
 
@@ -178,11 +179,11 @@ function sample(d, W, H, x, y) {
   return o;
 }
 
-async function recognize(img, box) {
+async function recognize(img, box, horizontal = false) {
   const { width: W, height: H, data } = img;
   let { cx, cy, w, h, angle } = box;
   let vertical = false;
-  if (h >= w * 1.5) { vertical = true; [w, h] = [h, w]; angle += Math.PI / 2; } // vertical text: read it rotated
+  if (h >= w * 1.5 && !horizontal) { vertical = true; [w, h] = [h, w]; angle += Math.PI / 2; } // vertical text: read it rotated
   const rw = Math.min(REC_MAX_W, Math.max(1, Math.ceil(REC_H * w / h)));
   const TW = Math.max(REC_MIN_W, rw);
   const t = new Float32Array(3 * REC_H * TW); // zeros = padding (grey after normalisation)
@@ -220,6 +221,49 @@ async function recognize(img, box) {
   while (a < b && text[a] === " ") a++;
   while (b > a && text[b - 1] === " ") b--;
   return { text: fixText(text.slice(a, b)), cc: cc.slice(a, b), conf: n ? conf / n : 0, vertical };
+}
+
+/* ---------------- orientation ---------------- */
+// A card shot with the phone held the "wrong" way comes out sideways or upside down. Read the biggest
+// pieces of text in each of the four directions and keep the one the model reads most confidently.
+function rotateImg(img, k) {            // k quarter turns clockwise
+  if (!k) return img;
+  const { width: W, height: H, data: d } = img;
+  const w = k % 2 ? H : W, h = k % 2 ? W : H, o = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const [nx, ny] = k === 1 ? [H - 1 - y, x] : k === 2 ? [W - 1 - x, H - 1 - y] : [y, W - 1 - x];
+    const i = (y * W + x) * 4, j = (ny * w + nx) * 4;
+    o[j] = d[i]; o[j + 1] = d[i + 1]; o[j + 2] = d[i + 2]; o[j + 3] = 255;
+  }
+  return { width: w, height: h, data: o };
+}
+function rotateBox(b, k, W, H) {
+  if (!k) return b;
+  const [cx, cy] = k === 1 ? [H - b.cy, b.cx] : k === 2 ? [W - b.cx, H - b.cy] : [b.cy, W - b.cx];
+  return k % 2 ? { cx, cy, w: b.h, h: b.w, angle: b.angle } : { cx, cy, w: b.w, h: b.h, angle: b.angle };
+}
+const ORIENT_BOXES = 6;
+async function orientation(img, boxes) {
+  const pick = boxes.filter(b => Math.max(b.w, b.h) > 2 * Math.min(b.w, b.h))
+    .sort((a, b) => b.w * b.h - a.w * a.h).slice(0, ORIENT_BOXES);
+  if (pick.length < 2) return 0;
+  const score = [];
+  for (let k = 0; k < 4; k++) {
+    const r = rotateImg(img, k);
+    let sc = 0;
+    for (const b0 of pick) {
+      // each piece of text votes only for the directions in which it lies horizontally (wide pieces:
+      // upright or upside down; tall pieces: turned left or right), read as a horizontal line
+      const b = rotateBox(b0, k, img.width, img.height);
+      if (b.h > b.w) continue;
+      const t = await recognize(r, b, true);
+      for (const v of t.cc) if (v > 0.6) sc += v;   // sum of confidently read characters
+    }
+    score.push(sc);
+  }
+  const best = score.indexOf(Math.max(...score));
+  // only turn the photo when clearly better than leaving it
+  return best && score[best] > 1.25 * score[0] + 1 ? best : 0;
 }
 
 /* ---------------- lines ---------------- */
@@ -261,9 +305,14 @@ self.onmessage = async e => {
     if (type === "init") { await init(id); post({ id, type: "ready" }); return; }
     if (type !== "recognize") return;
     await init(id);
-    const img = { width: e.data.width, height: e.data.height, data: e.data.data };
+    let img = { width: e.data.width, height: e.data.height, data: e.data.data };
     post({ id, type: "progress", stage: "detect" });
-    const boxes = await detect(img);
+    let boxes = await detect(img), turn = 0;
+    if (e.data.orient) {
+      post({ id, type: "progress", stage: "orient" });
+      turn = await orientation(img, boxes);
+      if (turn) { img = rotateImg(img, turn); boxes = await detect(img); }
+    }
     const items = [];
     for (let i = 0; i < boxes.length; i++) {
       post({ id, type: "progress", stage: "rec", loaded: i, total: boxes.length });
@@ -272,7 +321,7 @@ self.onmessage = async e => {
       // h: height of the text without the unclip margin, used for line grouping and name detection
       if (r.text && r.conf > 0.5) items.push({ ...b, ...r, h: (r.vertical ? b.w : Math.min(b.h, b.w)) / (1 + UNCLIP) });
     }
-    post({ id, type: "result", lines: toLines(items), items: items.map(i => ({ text: i.text, conf: +i.conf.toFixed(3) })) });
+    post({ id, type: "result", turn, lines: toLines(items), items: items.map(i => ({ text: i.text, conf: +i.conf.toFixed(3) })) });
   } catch (err) {
     post({ id, type: "error", message: String(err?.message || err) });
   }

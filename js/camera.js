@@ -3,10 +3,13 @@
 import * as IMG from "./image.js?v=9";
 
 const $ = s => document.querySelector(s);
-const STEADY_FRAMES = 3;        // consecutive detections in (almost) the same place
-const STEADY_MOVE = 0.02;       // corner movement allowed between them, as a share of the frame diagonal
-const MIN_AREA = 0.12;          // the card must fill at least this share of the frame
+const STEADY_FRAMES = 4;        // consecutive detections in (almost) the same place
+const STEADY_MOVE = 0.012;      // corner movement allowed between them, as a share of the frame diagonal
+const MIN_AREA = 0.12;          // the card must fill at least this share of the frame…
+const MIN_CARD_PX = 1100;       // …and its long side at least this many camera pixels, so small print stays sharp
 const PREVIEW = 960;            // detection runs on a copy this size (long side)
+const BURST = 5, BURST_GAP = 70; // when shooting, keep the sharpest of a few frames (hand shake, focus)
+const FULL_MAX = 2600;          // longest side kept from a camera frame
 
 export const supported = () => !!navigator.mediaDevices?.getUserMedia;
 
@@ -41,8 +44,9 @@ export function open(opts = {}) {
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } },
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 4032 }, height: { ideal: 3024 } },
       });
+      await bestTrackSettings(stream.getVideoTracks()[0]);
     } catch (e) {
       console.error(e);
       say("無法開啟相機（可能沒有給權限）。可以改用系統相機拍照。", "err");
@@ -64,12 +68,11 @@ export function open(opts = {}) {
 
     async function shoot(quadN) {
       if (busy) return; busy = true;
-      flash.hidden = false; setTimeout(() => (flash.hidden = true), 180);
       try {
-        // full-resolution frame (≤ 2600 px), corners refined on it
-        const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, 2600 / Math.max(vw, vh));
-        const full = IMG.canvas(vw * k, vh * k);
-        full.getContext("2d").drawImage(video, 0, 0, full.width, full.height);
+        // full-resolution frames (≤ 2600 px): keep the sharpest, then refine the corners on it
+        say("拍攝中，請保持不動…", "ok");
+        const full = await sharpestFrame(video, quadN);
+        flash.hidden = false; setTimeout(() => (flash.hidden = true), 180);
         let quad = null;
         if (quadN) {
           quad = quadN.map(([x, y]) => [x * full.width, y * full.height]);
@@ -98,12 +101,15 @@ export function open(opts = {}) {
           poly.setAttribute("points", qn.map(p => toScreen(p).join(",")).join(" "));
           ov.classList.add("ready");
           const area = polyArea(q) / (small.width * small.height);
+          // long side of the card in camera pixels: too few and the small print comes out soft
+          const longPx = Math.max(...q.map((p, i) => Math.hypot(p[0] - q[(i + 1) % 4][0], p[1] - q[(i + 1) % 4][1]))) * video.videoWidth / small.width;
+          const needPx = Math.min(MIN_CARD_PX, 0.5 * Math.max(video.videoWidth, video.videoHeight));
           const moved = prev ? Math.max(...qn.map((p, i) => Math.hypot(p[0] - prev[i][0], p[1] - prev[i][1]))) / Math.SQRT2 : 1;
           steady = moved < STEADY_MOVE ? steady + 1 : 1;
           // after a shot in batch mode, wait for the next card (the old one taken away or clearly moved)
           if (!armed && moved > 0.15) armed = true;
           prev = qn; lost = 0;
-          if (area < MIN_AREA) say("名片再靠近一點");
+          if (area < MIN_AREA || longPx < needPx) { say("名片再靠近一點，字才會清楚"); steady = 0; }
           else if (!armed) say(`已拍 ${shots} 張，換下一張名片`, "ok");
           else if (steady >= STEADY_FRAMES) { armed = false; steady = 0; shoot(qn); }
           else say("對準了，請保持不動…", "ok");
@@ -116,6 +122,65 @@ export function open(opts = {}) {
     };
     loop();
   });
+}
+
+/** Ask the camera for its full resolution and continuous focus where the browser lets us. */
+async function bestTrackSettings(track) {
+  try {
+    const cap = track?.getCapabilities?.(); if (!cap) return;
+    const want = {};
+    if (cap.width?.max && cap.height?.max) {
+      // largest size with the sensor's 4:3 shape when offered, else the largest available
+      const w = cap.width.max, h = cap.height.max;
+      Object.assign(want, w * 3 === h * 4 || h * 3 === w * 4 ? { width: w, height: h } : { width: { ideal: w }, height: { ideal: h } });
+    }
+    const adv = [];
+    if (cap.focusMode?.includes("continuous")) adv.push({ focusMode: "continuous" });
+    if (cap.exposureMode?.includes("continuous")) adv.push({ exposureMode: "continuous" });
+    if (adv.length) want.advanced = adv;
+    if (Object.keys(want).length) await track.applyConstraints(want);
+  } catch (e) { console.warn("camera settings", e); }
+}
+
+/**
+ * Grab a few frames over ~0.3 s and keep the sharpest (most fine detail inside the card), so a frame
+ * taken while the hand moved or the lens was still focusing is not the one saved.
+ */
+async function sharpestFrame(video, quadN) {
+  const vw = video.videoWidth, vh = video.videoHeight, k = Math.min(1, FULL_MAX / Math.max(vw, vh));
+  const W = Math.round(vw * k), H = Math.round(vh * k);
+  let best = null, bestScore = -1, cur = IMG.canvas(W, H);
+  for (let i = 0; i < BURST; i++) {
+    if (i) await nextFrame(video);
+    const g = cur.getContext("2d", { willReadFrequently: true });
+    g.drawImage(video, 0, 0, W, H);
+    const sc = sharpness(g, W, H, quadN);
+    if (sc > bestScore) { const t = best; best = cur; bestScore = sc; cur = t || IMG.canvas(W, H); }
+  }
+  return best;
+}
+const nextFrame = video => new Promise(ok => {
+  const t = setTimeout(ok, BURST_GAP + 40);
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => { clearTimeout(t); setTimeout(ok, BURST_GAP - 30); });
+});
+/** Mean squared Laplacian of a patch in the middle of the card (higher = sharper). */
+function sharpness(g, W, H, quadN) {
+  let cx = 0.5, cy = 0.5, sw = 0.3, sh = 0.3;
+  if (quadN) {
+    const xs = quadN.map(p => p[0]), ys = quadN.map(p => p[1]);
+    cx = (Math.min(...xs) + Math.max(...xs)) / 2; cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    sw = (Math.max(...xs) - Math.min(...xs)) * 0.6; sh = (Math.max(...ys) - Math.min(...ys)) * 0.6;
+  }
+  const pw = Math.max(16, Math.min(640, Math.round(sw * W))), ph = Math.max(16, Math.min(640, Math.round(sh * H)));
+  const x0 = Math.max(0, Math.min(W - pw, Math.round(cx * W - pw / 2))), y0 = Math.max(0, Math.min(H - ph, Math.round(cy * H - ph / 2)));
+  const d = g.getImageData(x0, y0, pw, ph).data, Y = new Float32Array(pw * ph);
+  for (let i = 0; i < Y.length; i++) Y[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+  let s = 0, n = 0;
+  for (let y = 1; y < ph - 1; y++) for (let x = 1; x < pw - 1; x++) {
+    const i = y * pw + x, l = 4 * Y[i] - Y[i - 1] - Y[i + 1] - Y[i - pw] - Y[i + pw];
+    s += l * l; n++;
+  }
+  return n ? s / n : 0;
 }
 
 function polyArea(q) { let a = 0; for (let i = 0; i < 4; i++) { const [x1, y1] = q[i], [x2, y2] = q[(i + 1) % 4]; a += x1 * y2 - x2 * y1; } return Math.abs(a) / 2; }
