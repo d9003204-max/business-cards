@@ -150,12 +150,12 @@ let paddle = null, seq = 0;
 const pending = new Map();
 function paddleWorker() {
   if (paddle) return paddle;
-  paddle = new Worker(new URL("./paddle-worker.js?v=2", import.meta.url), { type: "module" });
+  paddle = new Worker(new URL("./paddle-worker.js?v=3", import.meta.url), { type: "module" });
   paddle.onmessage = e => { const p = pending.get(e.data.id); if (p) p(e.data); };
   paddle.onerror = e => { for (const p of pending.values()) p({ type: "error", message: e.message || "辨識引擎無法啟動" }); };
   return paddle;
 }
-function paddleRun(canvas, onMsg) {
+function paddleRun(canvas, onMsg, orient = false) {
   return new Promise((resolve, reject) => {
     const id = ++seq;
     const g = canvas.getContext("2d", { willReadFrequently: true });
@@ -165,22 +165,26 @@ function paddleRun(canvas, onMsg) {
       else if (m.type === "error") { pending.delete(id); reject(new Error(m.message)); }
       else onMsg(m);
     });
-    paddleWorker().postMessage({ id, type: "recognize", width: img.width, height: img.height, data: img.data }, [img.data.buffer]);
+    paddleWorker().postMessage({ id, type: "recognize", orient, width: img.width, height: img.height, data: img.data }, [img.data.buffer]);
   });
 }
 
-/** PaddleOCR PP-OCRv5 on the phone. canvases: [front, back?]. */
+/**
+ * PaddleOCR PP-OCRv5 on the phone. canvases: [front, back?].
+ * turns: for each photo, quarter turns clockwise needed to make its text upright (0 = already upright).
+ */
 export async function paddleExtract(canvases, onStatus = () => {}, onProgress = () => {}) {
-  const lines = [];
+  const lines = [], turns = [];
   for (const c of canvases) {
     const r = await Promise.race([paddleRun(c, m => {
       if (m.stage === "download") {
         onStatus(`下載中文辨識模型（只有第一次）${Math.round(m.loaded / m.total * 100)}%`); onProgress(m.loaded / m.total);
       } else if (m.stage === "init") onStatus("啟動辨識引擎…");
       else if (m.stage === "detect") onStatus("找出名片上的文字…");
+      else if (m.stage === "orient") onStatus("判斷文字方向…");
       else if (m.stage === "rec") { onStatus(`辨識文字中 ${m.loaded + 1}/${m.total}`); onProgress((m.loaded + 1) / m.total); }
-    }), timeout(300000, "辨識逾時")]);
-    lines.push(...r.lines);
+    }, true), timeout(300000, "辨識逾時")]);
+    lines.push(...r.lines); turns.push(r.turn || 0);
   }
   // normalise character by character so each character keeps its probability
   const clean = lines.map(l => {
@@ -190,7 +194,7 @@ export async function paddleExtract(canvases, onStatus = () => {}, onProgress = 
     return { text: text.slice(a, b), cc: cc.slice(a, b), h: l.h };
   }).filter(l => l.text);
   const fields = parseCard(clean.map(l => l.text).join("\n"), clean.map(l => l.h));
-  return { fields, lines: clean.map(l => l.text), lineConf: clean.map(l => l.cc), unsure: fieldConfidence(fields, clean) };
+  return { fields, lines: clean.map(l => l.text), lineConf: clean.map(l => l.cc), unsure: fieldConfidence(fields, clean), turns };
 }
 
 /* ---------------- confidence ---------------- */

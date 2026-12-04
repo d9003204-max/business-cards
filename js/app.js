@@ -1,8 +1,8 @@
 import * as DB from "./db.js";
 import * as IMG from "./image.js?v=9";
-import * as Camera from "./camera.js?v=1";
+import * as Camera from "./camera.js?v=2";
 import { qrcode } from "./vendor/qrcode.mjs?v=1";
-import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine, LOW_CONF } from "./ocr.js?v=9";
+import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine, LOW_CONF } from "./ocr.js?v=10";
 
 /* ============================== helpers ============================== */
 const $ = s => document.querySelector(s);
@@ -822,7 +822,12 @@ async function runBatch() {
       if (!c || !c.pending) continue;
       try {
         const blob = await DB.getPhoto(id + ":front");
-        const { result, engine } = await runEngines([blob], async () => [await IMG.loadToCanvas(blob)]);
+        let cv = null;
+        const { result, engine } = await runEngines([blob], async () => [cv = await IMG.loadToCanvas(blob)]);
+        if (result.turns?.[0] && cv) {      // shot sideways or upside down: store it the right way up
+          for (let i = 0; i < result.turns[0]; i++) cv = IMG.rotate90(cv);
+          await DB.putPhoto(id + ":front", await IMG.encode(cv)); c.thumb = IMG.thumb(cv);
+        }
         for (const k of FIELD_KEYS) if (result.fields[k] && !c[k]) c[k] = result.fields[k];
         c.unsure = result.unsure || {}; c.engine = engine;
         const dup = findDuplicate(c); if (dup) c.dupOf = dup.id;
@@ -907,6 +912,19 @@ $("#shots").onclick = async e => {
   } catch (err) { console.error(err); setStatus("無法讀取這張照片", "err"); }
 }));
 
+/** Turn a photo slot k quarter turns clockwise (photo, original and crop corners together). */
+async function turnSlot(side, k) {
+  const s = slots[side]; if (!s?.blob || !(k %= 4)) return;
+  let out = s.canvas || await IMG.loadToCanvas(s.blob);
+  for (let i = 0; i < k; i++) out = IMG.rotate90(out);
+  let src = s.src, quad = s.quad;
+  if (src && quad) for (let i = 0; i < k; i++) { const H = src.height; quad = quad.map(([x, y]) => [H - y, x]); src = IMG.rotate90(src); }
+  const blob = await IMG.encode(out);
+  if (s.url) URL.revokeObjectURL(s.url);
+  slots[side] = { ...s, blob, url: URL.createObjectURL(blob), canvas: out, src, quad, changed: true };
+  renderShots();
+}
+
 async function applyCrop(side, src, quad) {
   setStatus("拉正與壓縮照片中…", "busy");
   await new Promise(r => setTimeout(r, 30));
@@ -971,6 +989,8 @@ async function recognize() {
     return;
   }
   if (run !== recogRun || !slots) return;
+  // photos taken sideways or upside down: turn the saved photo so the text reads normally
+  for (let i = 0; i < used.length; i++) if (result.turns?.[i]) await turnSlot(used[i] === front ? "front" : "back", result.turns[i]);
   draft.engine = engine;
   const f = $("#form"); let n = 0;
   for (const k of FIELD_KEYS) {
