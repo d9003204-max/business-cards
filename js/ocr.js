@@ -150,7 +150,7 @@ let paddle = null, seq = 0;
 const pending = new Map();
 function paddleWorker() {
   if (paddle) return paddle;
-  paddle = new Worker(new URL("./paddle-worker.js?v=2", import.meta.url), { type: "module" });
+  paddle = new Worker(new URL("./paddle-worker.js?v=3", import.meta.url), { type: "module" });
   paddle.onmessage = e => { const p = pending.get(e.data.id); if (p) p(e.data); };
   paddle.onerror = e => { for (const p of pending.values()) p({ type: "error", message: e.message || "辨識引擎無法啟動" }); };
   return paddle;

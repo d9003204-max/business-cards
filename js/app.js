@@ -1,8 +1,8 @@
 import * as DB from "./db.js";
 import * as IMG from "./image.js?v=9";
-import * as Camera from "./camera.js?v=1";
+import * as Camera from "./camera.js?v=2";
 import { qrcode } from "./vendor/qrcode.mjs?v=1";
-import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine, LOW_CONF } from "./ocr.js?v=9";
+import { FIELD_KEYS, aiExtract, paddleExtract, localExtract, testKey, explainAiError, AI_MODEL, clearLocalEngine, LOW_CONF } from "./ocr.js?v=10";
 
 /* ============================== helpers ============================== */
 const $ = s => document.querySelector(s);
