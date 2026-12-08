@@ -629,8 +629,62 @@ async function showMyQR() {
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect((c + 4) * cell, (r + 4) * cell, cell, cell);
   $("#qrName").textContent = displayName(me);
   $("#qrSub").textContent = [me.title, me.company].filter(Boolean).join("・");
-  $("#myqr").hidden = false; document.body.classList.add("cropping");   // messages at the top, off the code
+  // the card itself: photo (tap to see the back) or, without a photo, the main details as text
+  const front = me.hasFront ? await photoSrc(me, "front") : "", backS = me.hasBack ? await photoSrc(me, "back") : "";
+  const img = $("#qrPhoto"), btn = $("#qrPhotoBtn");
+  btn.hidden = !front; $("#qrFlip").hidden = !backS; img.src = front; img.dataset.side = "front";
+  btn.onclick = () => {
+    if (!backS) return;
+    const toBack = img.dataset.side === "front";
+    img.src = toBack ? backS : front; img.dataset.side = toBack ? "back" : "front";
+    $("#qrFlip").textContent = toBack ? "點一下看正面" : "點一下看背面";
+  };
+  // the photo already shows the name and title
+  $("#qrName").hidden = $("#qrSub").hidden = !!front;
+  const t = $("#qrText"); t.hidden = !!front;
+  t.innerHTML = front ? "" : [me.mobile && `<div><small>手機</small>${esc(me.mobile)}</div>`, me.phone && `<div><small>電話</small>${esc(me.phone)}</div>`,
+    me.email && `<div><small>Email</small>${esc(me.email)}</div>`, me.address && `<div><small>地址</small>${esc(me.address)}</div>`].filter(Boolean).join("");
+  showMyQR.me = me;
+  $("#myqr").hidden = false; $("#myqr").scrollTop = 0; document.body.classList.add("cropping");   // messages at the top, off the code
 }
+$("#sMe").onclick = () => showMyQR();
+$("#sMePick").onclick = () => {
+  const list = [...cards].filter(c => !c.pending).sort((a, b) => displayName(a).localeCompare(displayName(b), "zh-Hant"));
+  if (!list.length) { showMyQR(); return; }
+  const meId = ls.get("cards-me");
+  openSheet(`<h4>哪一張是我的名片？</h4><div class="pick-list">${list.map(c => `<button class="kv" data-id="${esc(c.id)}"><span class="grow">${esc(displayName(c))}<span class="k">${esc([c.title, c.company].filter(Boolean).join("・"))}</span></span>${c.id === meId ? '<span class="val">目前</span>' : ""}</button>`).join("")}</div>`, s => {
+    s.querySelector(".pick-list").onclick = e => {
+      const b = e.target.closest("[data-id]"); if (!b) return;
+      ls.set("cards-me", b.dataset.id); closeSheet(); renderSettings(); showMyQR();
+    };
+  });
+};
+/** One picture with the card photo, name and QR code, to send by LINE / AirDrop or keep in Photos. */
+async function myCardImage(me) {
+  const W = 1080, pad = 60, F = '-apple-system, "PingFang TC", "Noto Sans CJK TC", sans-serif';
+  let photo = null;
+  if (me.hasFront) { const b = await DB.getPhoto(me.id + ":front"); if (b) photo = await IMG.loadToCanvas(b); }
+  const pw = W - 2 * pad, ph = photo ? Math.round(photo.height * pw / photo.width) : 0, qs = 560;
+  const H = pad + (photo ? ph + 50 : 0) + 70 + 50 + 30 + qs + 40 + 50 + pad;
+  const c = IMG.canvas(W, H), g = c.getContext("2d");
+  g.fillStyle = "#ffffff"; g.fillRect(0, 0, W, H);
+  let y = pad;
+  if (photo) {
+    g.save(); g.beginPath(); g.roundRect?.(pad, y, pw, ph, 24) ?? g.rect(pad, y, pw, ph); g.clip();
+    g.drawImage(photo, pad, y, pw, ph); g.restore();
+    g.strokeStyle = "#e1ddd4"; g.lineWidth = 2; g.beginPath(); g.roundRect?.(pad, y, pw, ph, 24) ?? g.rect(pad, y, pw, ph); g.stroke();
+    y += ph + 50;
+  }
+  g.textAlign = "center"; g.fillStyle = "#16232a"; g.font = `700 60px ${F}`; g.fillText(displayName(me), W / 2, y + 56); y += 70;
+  g.fillStyle = "#56656e"; g.font = `36px ${F}`; g.fillText([me.title, me.company].filter(Boolean).join("・"), W / 2, y + 40, W - 2 * pad); y += 80;
+  g.imageSmoothingEnabled = false; g.drawImage($("#qrCv"), (W - qs) / 2, y, qs, qs); y += qs + 40;
+  g.fillStyle = "#8a979e"; g.font = `32px ${F}`; g.fillText("用手機相機掃描 QR code，加入通訊錄", W / 2, y + 34);
+  return new Promise(r => c.toBlob(r, "image/png"));
+}
+$("#qrShareAll").onclick = async () => {
+  const me = showMyQR.me; if (!me) return;
+  await shareFile(await myCardImage(me), `${displayName(me)}-名片.png`, "image/png");
+};
 $("#myqrClose").onclick = () => { $("#myqr").hidden = true; document.body.classList.remove("cropping"); };
 $("#qrShare").onclick = async () => {
   const blob = await new Promise(r => $("#qrCv").toBlob(r, "image/png"));
@@ -1226,6 +1280,7 @@ function renderSettings() {
   $("#apiKey").placeholder = key ? `已設定（…${key.slice(-4)}），可貼上新金鑰取代` : "貼上 Anthropic API 金鑰（sk-ant-…）";
   $("#keyState").textContent = key ? "已設定・拍照時使用 AI 辨識" : "未設定・使用手機內建辨識";
   $("#clearKey").hidden = !key;
+  { const me = cards.find(c => c.id === ls.get("cards-me")); $("#sMeVal").textContent = me ? displayName(me) : "未設定"; }
   $("#stCount").textContent = `${cards.length} 張・${[...companies.keys()].filter(Boolean).length} 家公司`;
   showStorage(key);
   const last = +ls.get("cards-last-backup", "0");

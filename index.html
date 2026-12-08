@@ -13,7 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="名片夾">
-<link rel="stylesheet" href="css/app.css?v=7">
+<link rel="stylesheet" href="css/app.css?v=8">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -43,7 +43,7 @@
 <main id="pCards" class="page" data-tab="cards">
   <div class="col">
     <div class="title-row"><h1>名片夾</h1><span class="meta" id="cardsMeta"></span>
-      <span class="tools"><button class="ibtn" id="mapBtn" aria-label="地圖"><svg class="i"><use href="#i-pin"/></svg></button><button class="ibtn" id="myQrBtn" aria-label="我的電子名片"><svg class="i"><use href="#i-qr"/></svg></button></span></div>
+      <span class="tools"><button class="ibtn" id="mapBtn" aria-label="地圖"><svg class="i"><use href="#i-pin"/></svg></button><button class="ibtn" id="myQrBtn" aria-label="我的名片"><svg class="i"><use href="#i-qr"/></svg></button></span></div>
     <div class="search"><label><svg class="i"><use href="#i-search"/></svg>
       <input id="q" type="search" placeholder="姓名、公司、電話末碼、標籤…" autocomplete="off" enterkeyhint="search" aria-label="搜尋名片">
       <button class="x" id="qx" aria-label="清除" hidden>✕</button></label></div>
@@ -99,6 +99,12 @@
       取得金鑰：到 console.anthropic.com 註冊 → API Keys → Create Key，建議同時設定每月花費上限。金鑰只存在這支手機，只會傳給 Anthropic。
     </div>
 
+    <h2>我的名片</h2>
+    <div class="group">
+      <button class="kv" id="sMe"><span class="grow">顯示我的名片與 QR code<span class="k">給對方看名片、掃 QR code 存進通訊錄</span></span><span class="val" id="sMeVal"></span></button>
+      <button class="kv" id="sMePick"><span class="grow">選擇哪一張是我的名片</span></button>
+    </div>
+
     <h2>備份與匯出</h2>
     <div class="group">
       <button class="kv" id="exJson"><span class="grow">匯出完整備份</span><span class="val">JSON，含照片</span></button>
@@ -129,7 +135,7 @@
       <ol><li>用 Safari 開啟本頁</li><li>點下方「分享」按鈕</li><li>選「加入主畫面」</li></ol>
       名片與照片只存在這支手機，不會上傳到任何伺服器。換手機或刪除 App 前，請先匯出完整備份到「檔案」或 iCloud Drive。
     </div>
-    <p class="foot">名片夾 正式版 v1.0</p>
+    <p class="foot">名片夾 正式版 v1.1</p>
   </div>
 </section>
 
@@ -294,10 +300,12 @@
 <div class="overlay myqr" id="myqr" hidden>
   <button class="close" id="myqrClose" aria-label="關閉">✕</button>
   <div class="qrcard">
+    <button class="mephoto" id="qrPhotoBtn" hidden aria-label="翻面"><img id="qrPhoto" alt="我的名片"><span class="flip" id="qrFlip" hidden>點一下看背面</span></button>
+    <div class="metext" id="qrText" hidden></div>
     <h3 id="qrName"></h3><p class="qrsub" id="qrSub"></p>
     <canvas id="qrCv" aria-label="我的電子名片 QR code"></canvas>
-    <p class="qrtip">請對方用 iPhone 相機對準掃描，就能把你加入通訊錄。<br>螢幕調亮一點比較好掃。</p>
-    <button class="btn" id="qrShare">分享 QR 圖片</button>
+    <p class="qrtip">請對方用 iPhone 相機對準 QR code 掃描，就能把你加入通訊錄。螢幕調亮一點比較好掃。</p>
+    <div class="qrbtns"><button class="btn solid" id="qrShareAll">分享名片圖片</button><button class="btn" id="qrShare">只分享 QR</button></div>
   </div>
 </div>
 
@@ -308,6 +316,6 @@
   <div id="map"></div>
 </section>
 
-<script type="module" src="js/app.js?v=10"></script>
+<script type="module" src="js/app.js?v=11"></script>
 </body>
 </html>
